@@ -1,0 +1,42 @@
+# Builds the FM-1 Native plugin for Apple Silicon Macs (VST3, AU and a standalone app) and publishes
+# it as the "plugin-macos" release.
+name: plugin-macos
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64 -DFM1_PORTS_REPO="${{ github.repository }}"
+      - name: Build
+        run: cmake --build build --config Release --target FM1Native_VST3 FM1Native_AU FM1Native_Standalone -- -quiet
+      - name: Sign (ad hoc) and package
+        run: |
+          A=build/FM1Native_artefacts/Release
+          for b in "$A/VST3/FM-1 Native.vst3" "$A/AU/FM-1 Native.component" "$A/Standalone/FM-1 Native.app"; do
+            codesign --force --deep --sign - "$b"
+          done
+          mkdir -p "dist/FM-1 Native"
+          cp -R "$A/VST3/FM-1 Native.vst3" "$A/AU/FM-1 Native.component" "$A/Standalone/FM-1 Native.app" "dist/FM-1 Native/"
+          cp INSTALL-MAC.md "dist/FM-1 Native/INSTALL.md"
+          cp install-mac.command "dist/FM-1 Native/"
+          chmod +x "dist/FM-1 Native/install-mac.command"
+          (cd dist && ditto -c -k --keepParent "FM-1 Native" FM-1-Native-macOS-AppleSilicon.zip)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM-1-Native-macOS-AppleSilicon
+          path: dist/FM-1-Native-macOS-AppleSilicon.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view plugin-macos >/dev/null 2>&1 || gh release create plugin-macos --title "FM-1 Native for Mac (Apple Silicon)" --notes "Built from the latest commit on main. See INSTALL.md inside the zip."
+          gh release upload plugin-macos dist/FM-1-Native-macOS-AppleSilicon.zip --clobber

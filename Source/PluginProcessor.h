@@ -1,0 +1,118 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_basics/juce_audio_basics.h>
+#include "FirmwareModule.h"
+#include "Library.h"
+#include <array>
+
+// The plugin: runs one FM-1 firmware natively. Every call into the firmware happens on the audio
+// thread (firmwares are not thread-safe); the editor talks to it through a queue and reads the screen,
+// the lights and the held keys from buffers the audio thread fills.
+class FM1Processor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    FM1Processor();
+    ~FM1Processor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "FM-1 Native"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 2.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    // firmware
+    bool loadFirmware (const juce::String& id, const juce::MemoryBlock* save = nullptr);
+    juce::String getFirmwareId() const;
+    juce::String getLoadError() const { return loadError; }
+    uint32_t getFirmwareRate() const { return fwRate.load(); }
+
+    // from the editor
+    void setButtons (uint32_t mask)  { uiButtons.store (mask); }
+    void setKeys (uint32_t mask)     { uiKeys.store (mask); }
+    void turnEncoder (int role, int steps);
+    uint32_t getButtonsHeld() const { return uiButtons.load(); }
+
+    // to the editor
+    bool copyScreen (uint16_t* dst, uint32_t& serial) const;   // true when there is a newer screen than serial
+    uint32_t getLit() const          { return lit.load(); }
+    uint32_t getKeysHeld() const     { return uiKeys.load() | midiKeys.load(); }
+    float getPeak()                  { return peak.exchange (0.0f); }
+    double getHostBpm() const        { return hostBpm.load(); }
+    bool isHostPlaying() const       { return hostPlaying.load(); }
+    uint32_t getMidiActivity() const { return midiActivity.load(); }
+    float getCpu() const             { return cpu.load(); }
+    int getEncoderTurns (int role) const { return encTurns[(size_t) role].load(); }
+
+    juce::AudioProcessorValueTreeState params;
+    juce::SharedResourcePointer<Library> library;
+    std::atomic<int> uiScaleStep { 0 };   // 0 = automatic
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout();
+    void timerCallback() override;
+    void renderOut (float* l, float* r, int n);
+    void resetResampler();
+
+    juce::SpinLock moduleLock;
+    std::unique_ptr<FirmwareModule> module;     // used by the audio thread under moduleLock
+    juce::String firmwareId, loadError;
+    mutable juce::CriticalSection idLock;
+    std::atomic<uint32_t> fwRate { 44100 };
+
+    // commands
+    struct Cmd { int role, steps; };
+    juce::AbstractFifo fifo { 256 };
+    std::array<Cmd, 256> cmds;
+    std::atomic<uint32_t> uiButtons { 0 }, uiKeys { 0 }, midiKeys { 0 };
+    uint32_t sentButtons = 0, sentKeys = 0;
+    std::array<std::atomic<int>, FWE_N> encTurns {};
+    float lastMacro[4] { -1, -1, -1, -1 };
+    float lastMaster = -1;
+    std::atomic<float>* masterParam = nullptr;
+    std::atomic<float>* macroParam[4] {};
+    std::atomic<float>* syncParam = nullptr;
+
+    // audio: the firmware's rate to the host's
+    double hostRate = 48000.0;
+    double ratio = 1.0;
+    std::vector<float> inL, inR;
+    int inCount = 0;
+    juce::LagrangeInterpolator interpL, interpR;
+
+    // MIDI clock from the host's transport
+    bool wasPlaying = false;
+    double lastClockPos = 0.0;
+
+    // to the editor
+    std::array<std::vector<uint16_t>, 2> screens;
+    std::atomic<int> screenFront { 0 };
+    std::atomic<uint32_t> screenSerial { 0 };
+    double samplesToScreen = 0;
+    std::atomic<uint32_t> lit { 0 };
+    std::atomic<float> peak { 0.0f }, cpu { 0.0f };
+    std::atomic<double> hostBpm { 120.0 };
+    std::atomic<bool> hostPlaying { false };
+    std::atomic<uint32_t> midiActivity { 0 };
+
+    // saves: the audio thread copies the firmware's save image here after it changes
+    juce::CriticalSection saveLock;
+    juce::MemoryBlock saveImage;
+    std::atomic<bool> saveDirty { false };
+    uint32_t lastSaveWrites = 0;
+    double samplesSinceSaveCheck = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FM1Processor)
+};

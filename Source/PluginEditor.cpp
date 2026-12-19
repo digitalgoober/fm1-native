@@ -1,0 +1,317 @@
+#include "PluginEditor.h"
+#include "Theme.h"
+
+//==============================================================================
+void SideList::paint (juce::Graphics& g)
+{
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        auto& it = items[i];
+        auto r = juce::Rectangle<int> (0, (int) i * rowH, getWidth(), rowH);
+        if (it.header)
+        {
+            g.setColour (Theme::grey);
+            g.setFont (Theme::mono (10.0f));
+            g.drawText (it.text, r.reduced (16, 0).withTrimmedTop (8), juce::Justification::centredLeft);
+            g.setColour (Theme::ink);
+            g.drawText (it.right, r.reduced (16, 0).withTrimmedTop (8), juce::Justification::centredRight);
+            continue;
+        }
+        if (it.on)
+        {
+            g.setColour (it.dark ? Theme::ink : Theme::orange);
+            g.fillRect (r);
+        }
+        g.setColour (it.on ? juce::Colours::white : Theme::ink);
+        g.setFont (Theme::mono (13.0f));
+        g.drawText (it.text, r.reduced (16, 0), juce::Justification::centredLeft, true);
+        g.setColour (it.on ? juce::Colours::white : juce::Colour (0xff999999));
+        g.setFont (Theme::mono (9.0f));
+        g.drawText (it.right, r.reduced (16, 0), juce::Justification::centredRight);
+    }
+}
+
+void SideList::mouseUp (const juce::MouseEvent& e)
+{
+    auto i = e.y / rowH;
+    if (juce::isPositiveAndBelow (i, (int) items.size()) && ! items[(size_t) i].header && onClick)
+        onClick (i);
+}
+
+//==============================================================================
+FM1Editor::FM1Editor (FM1Processor& p) : juce::AudioProcessorEditor (p), proc (p), panel (p), hub (p)
+{
+    addAndMakeVisible (content);
+    content.setSize (baseW, baseH);
+    content.addAndMakeVisible (panel);
+    content.addChildComponent (hub);
+    content.addAndMakeVisible (sideView);
+    sideView.setViewedComponent (&side, false);
+    sideView.setScrollBarsShown (true, false);
+    sideView.setScrollBarThickness (6);
+
+    // the FM-1 at whole pixels in the middle of the stage
+    const int stageX = 230, stageW = baseW - 230, stageY = 56, stageH = baseH - 56 - 32;
+    panel.setTopLeftPosition (stageX + (stageW - PanelComponent::width) / 2, stageY + (stageH - PanelComponent::height) / 2 - 14);
+    hub.setBounds (232, 56, baseW - 232, baseH - 56 - 32);
+    hub.onLoad = [this] (const juce::String& id) { play (id); showPage (false); };
+
+    proc.library->addChangeListener (this);
+    showPage (false);
+    setSize (baseW, baseH);
+    applyScale();
+    startTimerHz (20);
+}
+
+FM1Editor::~FM1Editor()
+{
+    proc.library->removeChangeListener (this);
+}
+
+void FM1Editor::resized()
+{
+    content.setBounds (0, 0, baseW, baseH);
+}
+
+void FM1Editor::play (const juce::String& id)
+{
+    if (! proc.loadFirmware (id))
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "FM-1 Native", proc.getLoadError());
+    refreshSidebar();
+    content.repaint();
+}
+
+void FM1Editor::showPage (bool showHub)
+{
+    hubShown = showHub;
+    hub.setVisible (showHub);
+    panel.setVisible (! showHub);
+    if (! showHub) panel.grabKeyboardFocus();
+    refreshSidebar();
+    content.repaint();
+}
+
+void FM1Editor::refreshSidebar()
+{
+    std::vector<SideList::Item> items;
+    auto& lib = *proc.library;
+    if (! hubShown)
+    {
+        items.push_back ({ "LIBRARY", juce::String (lib.getInstalled().size()), false, true });
+        auto cur = proc.getFirmwareId();
+        for (auto& i : lib.getInstalled())
+            items.push_back ({ i.name, lib.hasUpdate (i.id) ? "UPDATE" : juce::String(), i.id == cur });
+        side.onClick = [this] (int row)
+        {
+            auto& inst = proc.library->getInstalled();
+            if (juce::isPositiveAndBelow (row - 1, inst.size()))
+                play (inst[row - 1].id);
+        };
+        sideView.setBounds (0, 56 + 6, 228, baseH - 56 - 32 - 6 - 60);
+    }
+    else
+    {
+        using F = HubComponent::Filter;
+        using S = HubComponent::Sort;
+        const std::pair<const char*, F> filters[] = { { "all", F::all }, { "synth", F::synth }, { "drums", F::drums }, { "groove", F::groove },
+                                                     { "other", F::other }, { "installed", F::installed }, { "updates", F::updates } };
+        items.push_back ({ "FILTER", {}, false, true });
+        for (auto& f : filters)
+            items.push_back ({ f.first, juce::String (hub.countFor (f.second)), hub.getFilter() == f.second });
+        items.push_back ({ "SORT", {}, false, true });
+        items.push_back ({ "newest", {}, hub.getSort() == S::newest, false, true });
+        items.push_back ({ "most stars", {}, hub.getSort() == S::stars, false, true });
+        items.push_back ({ "a-z", {}, hub.getSort() == S::name, false, true });
+        side.onClick = [this] (int row)
+        {
+            const F fs[] = { F::all, F::synth, F::drums, F::groove, F::other, F::installed, F::updates };
+            if (row >= 1 && row <= 7) hub.setFilter (fs[row - 1]);
+            else if (row >= 9 && row <= 11) hub.setSort (row == 9 ? S::newest : row == 10 ? S::stars : S::name);
+            refreshSidebar();
+        };
+        sideView.setBounds (0, 56 + 6, 228, baseH - 56 - 32 - 6);
+    }
+    side.setSize (sideView.getWidth() - (sideView.isVerticalScrollBarShown() ? 6 : 0), 1);
+    side.setItems (std::move (items));
+}
+
+void FM1Editor::timerCallback()
+{
+    auto pk = proc.getPeak();
+    meter = juce::jmax (pk, meter * 0.85f);
+    if (auto m = proc.getMidiActivity(); m != lastMidi) { lastMidi = m; midiFlash = 4; }
+    else if (midiFlash > 0) --midiFlash;
+    content.repaint (0, 0, baseW, 56);
+    content.repaint (0, baseH - 32, baseW, 32);
+
+    // the display's scale changed (moved to another screen, or the host scaled us)
+    auto d = juce::Component::getApproximateScaleFactorForComponent (this);
+    if (std::abs (d - displayScale) > 0.01) applyScale();
+}
+
+// Whole-number sizes for the FM-1's screen: the window is scaled so that one screen pixel is exactly
+// k physical pixels on this display, whatever the display's own scaling (100%, 150%, Retina...).
+void FM1Editor::applyScale()
+{
+    displayScale = juce::Component::getApproximateScaleFactorForComponent (this);
+    if (displayScale <= 0.0) displayScale = 1.0;
+    int k = proc.uiScaleStep.load();
+    if (k <= 0) k = juce::jmax (1, juce::roundToInt (displayScale));
+    const float s = (float) (k / displayScale);
+    content.setTransform (juce::AffineTransform::scale (s));
+    setSize (juce::roundToInt (baseW * s), juce::roundToInt (baseH * s));
+}
+
+void FM1Editor::showScaleMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Screen pixel size");
+    const int autoK = juce::jmax (1, juce::roundToInt (displayScale));
+    m.addItem (100, "Automatic (x" + juce::String (autoK) + ")", true, proc.uiScaleStep.load() == 0);
+    for (int k = 1; k <= 4; ++k)
+    {
+        const double s = k / displayScale;
+        if (s < 0.7 || s > 2.6) continue;
+        m.addItem (k, "x" + juce::String (k) + "  (" + juce::String (juce::roundToInt (fwScreenSize * k)) + " px screen)", true, proc.uiScaleStep.load() == k);
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
+    {
+        if (r == 0) return;
+        proc.uiScaleStep.store (r == 100 ? 0 : r);
+        applyScale();
+    });
+}
+
+//==============================================================================
+void FM1Editor::Content::paint (juce::Graphics& g)
+{
+    auto& p = ed.proc;
+    const int W = baseW, H = baseH;
+    g.fillAll (Theme::paper);
+
+    // top bar
+    g.setColour (Theme::orange);
+    g.fillEllipse (20, 21, 14, 14);
+    g.setColour (Theme::ink);
+    g.setFont (Theme::sans (22.0f, true));
+    g.drawText ("FM-1", 42, 12, 70, 32, juce::Justification::centredLeft);
+    g.setColour (Theme::orange);
+    g.setFont (Theme::sans (22.0f));
+    g.drawText ("native", 103, 12, 90, 32, juce::Justification::centredLeft);
+
+    auto nav = [&] (juce::Rectangle<int> r, const char* t, bool on)
+    {
+        if (on) { g.setColour (Theme::ink); g.fillRect (r); }
+        g.setColour (Theme::ink);
+        g.drawRect (r.toFloat(), 1.5f);
+        g.setColour (on ? Theme::paper : Theme::ink);
+        g.setFont (Theme::mono (12.0f));
+        g.drawText (t, r, juce::Justification::centred);
+    };
+    nav (ed.navPlay(), "PLAY", ! ed.hubShown);
+    nav (ed.navHub(), "FIRMWARE HUB", ed.hubShown);
+
+    g.setFont (Theme::mono (11.0f));
+    auto x = W - 640;
+    g.setColour (ed.midiFlash > 0 ? Theme::orange : Theme::rule);
+    g.fillEllipse ((float) x, 24, 8, 8);
+    g.setColour (Theme::grey);
+    g.drawText ("MIDI IN", x + 14, 14, 70, 28, juce::Justification::centredLeft);
+    g.setColour (Theme::ink);
+    g.drawText (p.getFirmwareRate() ? juce::String (p.getFirmwareRate() / 1000.0, 1) + " KHZ" : juce::String(), x + 82, 14, 90, 28, juce::Justification::centredLeft);
+
+    const bool sync = p.params.getRawParameterValue ("sync")->load() > 0.5f;
+    auto sa = ed.syncArea();
+    g.setColour (Theme::grey);
+    g.drawText ("SYNC", sa.removeFromLeft (40), juce::Justification::centredLeft);
+    g.setColour (sync ? Theme::ink : Theme::grey);
+    g.drawText (sync ? juce::String (p.getHostBpm(), 2) + (p.isHostPlaying() ? " >" : "") : juce::String ("OFF"), sa, juce::Justification::centredLeft);
+
+    auto sc = ed.scaleArea();
+    g.setColour (Theme::ink);
+    g.drawRect (sc.toFloat(), 1.5f);
+    const int k = p.uiScaleStep.load() > 0 ? p.uiScaleStep.load() : juce::jmax (1, juce::roundToInt (ed.displayScale));
+    g.drawText ("x" + juce::String (k), sc, juce::Justification::centred);
+
+    // meter
+    const int bars = 14;
+    const int lit = juce::roundToInt (juce::jlimit (0.0f, 1.0f, std::sqrt (ed.meter)) * bars);
+    for (int i = 0; i < bars; ++i)
+    {
+        g.setColour (i >= lit ? Theme::rule : i >= 10 ? Theme::orange : Theme::ink);
+        g.fillRect (W - 102 + i * 6, 22, 4, 12);
+    }
+    g.setColour (Theme::ink);
+    g.fillRect (0, 54, W, 2);
+
+    // sidebar
+    g.fillRect (228, 56, 2, H - 56 - 32);
+    if (! ed.hubShown)
+    {
+        auto b = ed.hubButton();
+        g.setColour (Theme::ink);
+        g.fillRect (b);
+        auto ups = p.library->countUpdates();
+        juce::AttributedString as;
+        as.append ("+ FIRMWARE HUB", Theme::mono (12.0f), Theme::paper);
+        if (ups > 0) as.append (juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (ups) + " UPD", Theme::mono (12.0f), Theme::orange);
+        as.setJustification (juce::Justification::centred);
+        as.draw (g, b.toFloat());
+
+        // under the FM-1: what the four knobs do in the host
+        g.setFont (Theme::mono (10.0f));
+        const int y = ed.panel.getBottom() + 18;
+        for (int i = 0; i < 4; ++i)
+        {
+            const int cx = 230 + (W - 230) / 2 - 330 + i * 170;
+            g.setColour (Theme::ink);
+            g.drawEllipse ((float) cx, (float) y, 20, 20, 2.0f);
+            const float v = p.params.getRawParameterValue ("knob" + juce::String (i + 1))->load();
+            const float a = juce::jmap (v, -2.4f, 2.4f);
+            g.setColour (Theme::orange);
+            g.drawLine (cx + 10.0f, y + 10.0f, cx + 10.0f + 7.0f * std::sin (a), y + 10.0f - 7.0f * std::cos (a), 2.0f);
+            g.setColour (Theme::grey);
+            g.drawText ("KNOB" + juce::String (i + 1) + " = HOST KNOB " + juce::String (i + 1), cx + 28, y, 150, 20, juce::Justification::centredLeft);
+        }
+        if (p.getFirmwareId().isEmpty() || p.getLoadError().isNotEmpty())
+        {
+            g.setColour (Theme::ink);
+            g.setFont (Theme::mono (12.0f));
+            auto msg = p.getLoadError().isNotEmpty() ? p.getLoadError()
+                                                      : juce::String ("No firmware installed yet. Open the Firmware Hub to get one.");
+            g.drawFittedText (msg, juce::Rectangle<int> (260, ed.panel.getY() - 40, W - 290, 30), juce::Justification::centred, 2);
+        }
+    }
+
+    // bottom bar
+    g.setColour (Theme::ink);
+    g.fillRect (0, H - 32, W, 2);
+    g.setFont (Theme::mono (11.0f));
+    auto id = p.getFirmwareId();
+    juce::String left = "NO FIRMWARE";
+    if (auto* inst = p.library->findInstalled (id))
+        left = (inst->name + (inst->version.isNotEmpty() ? " " + inst->version : juce::String()) + juce::String::fromUTF8 (" · NATIVE")).toUpperCase();
+    g.setColour (id.isNotEmpty() ? Theme::orange : Theme::rule);
+    g.fillEllipse (20, (float) H - 20, 8, 8);
+    g.setColour (Theme::grey);
+    g.drawText (left, 34, H - 30, 420, 28, juce::Justification::centredLeft, true);
+    g.drawText (ed.hubShown ? juce::String::fromUTF8 ("INSTALLS STRAIGHT INTO THE PLUGIN · NO RESTART") : juce::String::fromUTF8 ("KEYS A-; PLAY NOTES · SAVES WITH YOUR SET"),
+                460, H - 30, 480, 28, juce::Justification::centredLeft);
+    g.setColour (Theme::ink);
+    g.drawText ("CPU " + juce::String (juce::roundToInt (p.getCpu() * 100.0f)).paddedLeft ('0', 2) + "%", W - 140, H - 30, 120, 28, juce::Justification::centredRight);
+}
+
+void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)
+{
+    auto pos = e.getPosition();
+    if (ed.navPlay().contains (pos)) ed.showPage (false);
+    else if (ed.navHub().contains (pos)) ed.showPage (true);
+    else if (ed.scaleArea().contains (pos)) ed.showScaleMenu();
+    else if (ed.syncArea().contains (pos))
+    {
+        auto* s = ed.proc.params.getParameter ("sync");
+        s->setValueNotifyingHost (s->getValue() > 0.5f ? 0.0f : 1.0f);
+        repaint();
+    }
+    else if (! ed.hubShown && ed.hubButton().contains (pos)) ed.showPage (true);
+}

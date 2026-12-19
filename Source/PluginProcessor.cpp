@@ -1,0 +1,389 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+namespace
+{
+    constexpr int macroSteps = 96;      // encoder steps across a macro's whole range
+    struct Ev { int pos; uint8_t s, a, b; };
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout FM1Processor::makeLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout l;
+    l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "master", 1 }, "Master", 0.0f, 1.0f, 0.7f));
+    for (int k = 1; k <= 4; ++k)
+        l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "knob" + juce::String (k), 1 }, "Knob " + juce::String (k), 0.0f, 1.0f, 0.5f));
+    l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "sync", 1 }, "Sync to host", true));
+    return l;
+}
+
+FM1Processor::FM1Processor()
+    : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      params (*this, nullptr, "FM1Native", makeLayout())
+{
+    masterParam = params.getRawParameterValue ("master");
+    for (int k = 0; k < 4; ++k)
+        macroParam[k] = params.getRawParameterValue ("knob" + juce::String (k + 1));
+    syncParam = params.getRawParameterValue ("sync");
+
+    for (auto& s : screens)
+        s.assign ((size_t) (fwScreenSize * fwScreenSize), 0);
+    inL.assign (16384, 0.0f);
+    inR.assign (16384, 0.0f);
+
+    // start with the firmware used last, else the first one installed
+    auto last = Paths::root().getChildFile ("last-firmware").loadFileAsString().trim();
+    if (last.isEmpty() || library->findInstalled (last) == nullptr)
+        last = library->getInstalled().isEmpty() ? juce::String() : library->getInstalled().getFirst().id;
+    if (last.isNotEmpty())
+        loadFirmware (last);
+
+    startTimerHz (2);
+}
+
+FM1Processor::~FM1Processor()
+{
+    stopTimer();
+    timerCallback();
+}
+
+bool FM1Processor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
+}
+
+void FM1Processor::prepareToPlay (double sampleRate, int)
+{
+    juce::SpinLock::ScopedLockType sl (moduleLock);
+    hostRate = sampleRate > 0 ? sampleRate : 48000.0;
+    resetResampler();
+}
+
+void FM1Processor::resetResampler()
+{
+    ratio = (double) fwRate.load() / hostRate;
+    inCount = 0;
+    interpL.reset();
+    interpR.reset();
+}
+
+void FM1Processor::turnEncoder (int role, int steps)
+{
+    if (role < 0 || role >= FWE_N || steps == 0) return;
+    const auto scope = fifo.write (1);
+    if (scope.blockSize1 > 0) cmds[(size_t) scope.startIndex1] = { role, steps };
+    else if (scope.blockSize2 > 0) cmds[(size_t) scope.startIndex2] = { role, steps };
+}
+
+//==============================================================================
+void FM1Processor::renderOut (float* l, float* r, int n)
+{
+    auto& api = module->api;
+    if (std::abs (ratio - 1.0) < 1.0e-9)
+    {
+        for (int done = 0; done < n;)
+        {
+            auto c = juce::jmin (1024, n - done);
+            api.render ((uint32_t) c, l + done, r + done);
+            done += c;
+        }
+        return;
+    }
+
+    const int need = (int) std::ceil (n * ratio) + 4;
+    while (inCount < need)
+    {
+        int chunk = juce::jlimit (1, 1024, juce::jmax (need - inCount, 64));
+        chunk = juce::jmin (chunk, (int) inL.size() - inCount);
+        if (chunk <= 0) break;
+        api.render ((uint32_t) chunk, inL.data() + inCount, inR.data() + inCount);
+        inCount += chunk;
+    }
+    const int used = juce::jmin (inCount, interpL.process (ratio, inL.data(), l, n));
+    interpR.process (ratio, inR.data(), r, n);
+    inCount -= used;
+    if (inCount > 0)
+    {
+        std::memmove (inL.data(), inL.data() + used, sizeof (float) * (size_t) inCount);
+        std::memmove (inR.data(), inR.data() + used, sizeof (float) * (size_t) inCount);
+    }
+}
+
+void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const auto t0 = juce::Time::getHighResolutionTicks();
+    const int n = buffer.getNumSamples();
+    buffer.clear();
+
+    bool playing = false;
+    double bpm = 120.0, ppq = 0.0;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            playing = pos->getIsPlaying();
+            if (auto b = pos->getBpm()) bpm = *b;
+            if (auto p = pos->getPpqPosition()) ppq = *p;
+        }
+    hostBpm.store (bpm);
+    hostPlaying.store (playing);
+
+    // keys held by MIDI, for the panel's glow
+    uint32_t held = midiKeys.load();
+    for (const auto m : midi)
+    {
+        auto msg = m.getMessage();
+        auto k = msg.getNoteNumber() - fwFirstNote;
+        if (msg.isNoteOn() && k >= 0 && k < fwNumKeys) held |= 1u << k;
+        else if (msg.isNoteOff() && k >= 0 && k < fwNumKeys) held &= ~(1u << k);
+        else if (msg.isAllNotesOff() || msg.isAllSoundOff()) held = 0;
+        if (msg.isNoteOn()) midiActivity.fetch_add (1);
+    }
+    midiKeys.store (held);
+
+    juce::SpinLock::ScopedTryLockType lock (moduleLock);
+    if (! lock.isLocked() || module == nullptr)
+        return;
+    auto& api = module->api;
+
+    // the editor's buttons, keys and knobs
+    if (auto b = uiButtons.load(); b != sentButtons) { api.buttons (b); sentButtons = b; }
+    if (auto k = uiKeys.load(); k != sentKeys) { api.keys (k); sentKeys = k; }
+    {
+        const auto scope = fifo.read (fifo.getNumReady());
+        for (int i = 0; i < scope.blockSize1; ++i) { auto c = cmds[(size_t) (scope.startIndex1 + i)]; api.enc (c.role, c.steps); encTurns[(size_t) c.role] += c.steps; }
+        for (int i = 0; i < scope.blockSize2; ++i) { auto c = cmds[(size_t) (scope.startIndex2 + i)]; api.enc (c.role, c.steps); encTurns[(size_t) c.role] += c.steps; }
+    }
+    if (auto v = masterParam->load(); v != lastMaster)
+    {
+        api.master ((uint32_t) juce::roundToInt (v * 1023.0f));
+        lastMaster = v;
+    }
+    for (int k = 0; k < 4; ++k)
+    {
+        auto v = macroParam[k]->load();
+        if (lastMacro[k] >= 0.0f)
+        {
+            auto steps = juce::roundToInt (v * macroSteps) - juce::roundToInt (lastMacro[k] * macroSteps);
+            if (steps != 0) { api.enc (FWE_K1 + k, steps); encTurns[(size_t) (FWE_K1 + k)] += steps; }
+        }
+        lastMacro[k] = v;
+    }
+
+    // what the firmware hears during this block: the host's MIDI, and MIDI clock from its transport
+    std::array<Ev, 512> evs;
+    int ne = 0;
+    auto add = [&] (int pos, uint8_t s, uint8_t a, uint8_t b) { if (ne < (int) evs.size()) evs[(size_t) ne++] = { juce::jlimit (0, n, pos), s, a, b }; };
+    for (const auto m : midi)
+    {
+        if (m.numBytes < 1 || m.numBytes > 3 || m.data[0] == 0xF0) continue;
+        add (m.samplePosition, m.data[0], m.numBytes > 1 ? m.data[1] : 0, m.numBytes > 2 ? m.data[2] : 0);
+    }
+    const bool sync = syncParam->load() > 0.5f;
+    if (sync && playing && bpm > 0.0)
+    {
+        if (! wasPlaying) add (0, 0xFA, 0, 0);
+        const double perSample = bpm / 60.0 * 24.0 / hostRate;
+        const double start = ppq * 24.0;
+        for (double t = std::ceil (start); t < start + n * perSample; t += 1.0)
+            add ((int) ((t - start) / perSample), 0xF8, 0, 0);
+    }
+    else if (sync && ! playing && wasPlaying)
+    {
+        add (0, 0xFC, 0, 0);
+    }
+    wasPlaying = playing;
+    std::stable_sort (evs.begin(), evs.begin() + ne, [] (const Ev& x, const Ev& y) { return x.pos < y.pos; });
+
+    float* l = buffer.getWritePointer (0);
+    float monoR[4096];
+    const bool stereo = buffer.getNumChannels() > 1;
+    float* r = stereo ? buffer.getWritePointer (1) : monoR;
+
+    auto renderSpan = [&] (int from, int to)
+    {
+        for (int s = from; s < to;)
+        {
+            auto c = stereo ? to - s : juce::jmin (to - s, 4096);
+            renderOut (l + s, stereo ? r + s : monoR, c);
+            if (! stereo)
+                for (int i = 0; i < c; ++i) l[s + i] = 0.5f * (l[s + i] + monoR[i]);
+            s += c;
+        }
+    };
+    int cur = 0;
+    for (int i = 0; i < ne; ++i)
+    {
+        if (evs[(size_t) i].pos > cur) { renderSpan (cur, evs[(size_t) i].pos); cur = evs[(size_t) i].pos; }
+        api.midi (evs[(size_t) i].s, evs[(size_t) i].a, evs[(size_t) i].b);
+    }
+    if (cur < n) renderSpan (cur, n);
+    midi.clear();
+
+    // to the editor
+    float pk = buffer.getMagnitude (0, n);
+    if (pk > peak.load()) peak.store (pk);
+    samplesToScreen += n;
+    if (samplesToScreen >= hostRate / 60.0)
+    {
+        samplesToScreen = 0;
+        const int back = 1 - screenFront.load();
+        std::memcpy (screens[(size_t) back].data(), api.screen(), sizeof (uint16_t) * (size_t) (fwScreenSize * fwScreenSize));
+        screenFront.store (back);
+        screenSerial.fetch_add (1);
+        lit.store (api.lit());
+    }
+    samplesSinceSaveCheck += n;
+    if (samplesSinceSaveCheck >= hostRate)
+    {
+        samplesSinceSaveCheck = 0;
+        if (auto w = api.saveWrites(); w != lastSaveWrites)
+        {
+            const juce::ScopedTryLock sl (saveLock);
+            if (sl.isLocked() && saveImage.getSize() == api.saveSize() && saveImage.getSize() > 0)
+            {
+                api.saveGet (static_cast<uint8_t*> (saveImage.getData()));
+                lastSaveWrites = w;
+                saveDirty.store (true);
+            }
+        }
+    }
+
+    const double secs = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+    cpu.store ((float) (0.9 * cpu.load() + 0.1 * secs / (n / hostRate)));
+}
+
+//==============================================================================
+bool FM1Processor::copyScreen (uint16_t* dst, uint32_t& serial) const
+{
+    auto s = screenSerial.load();
+    if (s == serial) return false;
+    std::memcpy (dst, screens[(size_t) screenFront.load()].data(), sizeof (uint16_t) * (size_t) (fwScreenSize * fwScreenSize));
+    serial = s;
+    return true;
+}
+
+juce::String FM1Processor::getFirmwareId() const
+{
+    const juce::ScopedLock sl (idLock);
+    return firmwareId;
+}
+
+bool FM1Processor::loadFirmware (const juce::String& id, const juce::MemoryBlock* save)
+{
+    timerCallback();    // the outgoing firmware's saves to disk first
+
+    auto* inst = library->findInstalled (id);
+    if (inst == nullptr)
+    {
+        loadError = library->displayName (id) + " isn't installed on this computer. Get it from the Firmware Hub.";
+        const juce::ScopedLock sl (idLock);
+        firmwareId = id;
+        return false;
+    }
+    juce::String err;
+    auto m = FirmwareModule::load (inst->library, id, err);
+    if (m == nullptr)
+    {
+        loadError = inst->name + ": " + err;
+        return false;
+    }
+
+    // its saves: from the Live set when there are some, else this computer's copy
+    juce::MemoryBlock img;
+    const auto size = (size_t) m->api.saveSize();
+    if (size > 0)
+    {
+        if (save != nullptr && save->getSize() == size)
+            img = *save;
+        else if (auto f = Paths::saves().getChildFile (id + ".bin"); f.getSize() == (juce::int64) size)
+            f.loadFileAsData (img);
+    }
+    m->api.savePut (size > 0 && img.getSize() == size ? static_cast<const uint8_t*> (img.getData()) : nullptr);
+    m->api.master ((uint32_t) juce::roundToInt (masterParam->load() * 1023.0f));
+    m->api.boot();
+
+    {
+        const juce::ScopedLock sl (saveLock);
+        saveImage.setSize (size, true);
+        if (img.getSize() == size && size > 0) saveImage = img;
+        lastSaveWrites = m->api.saveWrites();
+        saveDirty.store (false);
+    }
+
+    std::unique_ptr<FirmwareModule> old;
+    {
+        juce::SpinLock::ScopedLockType sl (moduleLock);
+        old = std::move (module);
+        module = std::move (m);
+        fwRate.store (module->rate);
+        resetResampler();
+        sentButtons = sentKeys = 0xFFFFFFFFu;
+        lastMaster = -1.0f;
+        for (auto& v : lastMacro) v = -1.0f;
+        for (auto& e : encTurns) e.store (0);
+        for (auto& s : screens) std::fill (s.begin(), s.end(), (uint16_t) 0);
+        screenSerial.fetch_add (1);
+        lit.store (0);
+    }
+    old.reset();
+
+    {
+        const juce::ScopedLock sl (idLock);
+        firmwareId = id;
+    }
+    loadError = {};
+    Paths::root().getChildFile ("last-firmware").replaceWithText (id);
+    return true;
+}
+
+void FM1Processor::timerCallback()
+{
+    if (! saveDirty.exchange (false)) return;
+    juce::MemoryBlock copy;
+    {
+        const juce::ScopedLock sl (saveLock);
+        copy = saveImage;
+    }
+    auto id = getFirmwareId();
+    if (id.isNotEmpty() && copy.getSize() > 0)
+        Paths::saves().getChildFile (id + ".bin").replaceWithData (copy.getData(), copy.getSize());
+}
+
+//==============================================================================
+void FM1Processor::getStateInformation (juce::MemoryBlock& dest)
+{
+    auto state = params.copyState();
+    state.setProperty ("firmware", getFirmwareId(), nullptr);
+    state.setProperty ("uiScale", uiScaleStep.load(), nullptr);
+    {
+        const juce::ScopedLock sl (saveLock);
+        if (saveImage.getSize() > 0)
+            state.setProperty ("save", saveImage.toBase64Encoding(), nullptr);
+    }
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, dest);
+}
+
+void FM1Processor::setStateInformation (const void* data, int size)
+{
+    auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr) return;
+    auto state = juce::ValueTree::fromXml (*xml);
+    if (! state.isValid()) return;
+    auto id = state.getProperty ("firmware").toString();
+    juce::MemoryBlock save;
+    save.fromBase64Encoding (state.getProperty ("save").toString());
+    uiScaleStep.store ((int) state.getProperty ("uiScale", 0));
+    state.removeProperty ("firmware", nullptr);
+    state.removeProperty ("save", nullptr);
+    state.removeProperty ("uiScale", nullptr);
+    params.replaceState (state);
+    if (id.isNotEmpty())
+        loadFirmware (id, save.getSize() > 0 ? &save : nullptr);
+}
+
+juce::AudioProcessorEditor* FM1Processor::createEditor() { return new FM1Editor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new FM1Processor(); }
