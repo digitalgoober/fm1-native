@@ -64,11 +64,70 @@ static int runTest (int argc, char** argv)
     p->turnEncoder (FWE_K2, 5);
     for (int b = 0; b < 120; ++b) { juce::MidiBuffer m; p->processBlock (buf, m); }
     check (p->getEncoderTurns (FWE_K2) == 5, "encoder turns reach the firmware");
+    // a BeatStep knob (CC 10, absolute) turns KNOB1; pushing past 127 keeps turning
+    {
+        const int before = p->getEncoderTurns (FWE_K1);
+        for (int v : { 60, 64, 70, 127, 127 })
+        {
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::controllerEvent (1, 10, v), 0);
+            p->processBlock (buf, m);
+        }
+        check (p->getEncoderTurns (FWE_K1) - before == 4 + 6 + 57 + 1, "a mapped CC turns its knob");
+        p->learnCc (FWE_SELECT);
+        juce::MidiBuffer m;
+        m.addEvent (juce::MidiMessage::controllerEvent (1, 21, 5), 0);
+        p->processBlock (buf, m);
+        check (p->getCc (FWE_SELECT) == 21, "MIDI learn maps a new CC");
+    }
+    // VIBE FM Link: its CCs work the panel, and the screen mirror decodes to the firmware's screen
+    {
+        auto& c = *p->controller;
+        c.feedAsLink (juce::MidiMessage::controllerEvent (1, 48, 127));            // HOME down
+        check ((p->getButtonsHeld() >> FWB_HOME) & 1u, "an FM-1's HOME presses HOME");
+        c.feedAsLink (juce::MidiMessage::controllerEvent (1, 48, 0));
+        c.feedAsLink (juce::MidiMessage::controllerEvent (1, 62, 127));            // GLO + LFO (F3)
+        check (p->getButtonsHeld() == ((1u << FWB_GLO) | (1u << FWB_LFO)), "GLO + LFO from an FM-1");
+        c.feedAsLink (juce::MidiMessage::controllerEvent (1, 62, 0));
+        const int k3 = p->getEncoderTurns (FWE_K3);
+        c.feedAsLink (juce::MidiMessage::controllerEvent (1, 22, 125));           // KNOB3, -3
+        check (p->getEncoderTurns (FWE_K3) - k3 == -3, "an FM-1's KNOB3 turns KNOB3 (relative)");
+        c.feedAsLink (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+        check ((p->getKeysHeld() >> 7) & 1u, "an FM-1's key plays the panel's key");
+        c.feedAsLink (juce::MidiMessage::noteOff (1, 60));
+
+        std::vector<uint16_t> frame (240 * 240), shown (240 * 240, 0xFFFF), drawn (240 * 240, 0);
+        juce::Random rnd (7);
+        for (size_t i = 0; i < frame.size(); ++i)
+            frame[i] = (i / 240) % 9 < 5 ? (uint16_t) 0x1F00 : (uint16_t) rnd.nextInt (65536);   // runs and noise
+        int msgs = 0; size_t bytes = 0; bool tooBig = false;
+        Controller::encodeScreen (frame.data(), shown, [&] (const std::vector<uint8_t>& m)
+        {
+            ++msgs; bytes += m.size(); tooBig |= m.size() > 520;
+            // link.c's m_rx, over the bytes between F0 and F7
+            const uint8_t* b = m.data() + 1; const unsigned n = (unsigned) m.size() - 2;
+            uint32_t i = (uint32_t) b[4] << 14 | (uint32_t) b[5] << 7 | b[6], k = 7, x = i % 240, y = i / 240;
+            while (k < n && y < 240)
+            {
+                uint32_t t = b[k++], cnt = t < 64 ? t + 1 : t - 63; uint16_t col = 0;
+                auto get = [&] { uint32_t v = (uint32_t) (b[k] & 3) << 14 | (uint32_t) b[k + 1] << 7 | b[k + 2]; k += 3; return (uint16_t) (v >> 8 | (v & 255) << 8); };
+                if (t < 64) col = get();
+                for (; cnt && y < 240; cnt--) { if (t >= 64) col = get(); drawn[y * 240 + x] = col; if (++x == 240) { x = 0; y++; } }
+            }
+            return true;
+        });
+        std::printf ("     screen mirror: %d messages, %zu bytes for a full screen\n", msgs, bytes);
+        check (drawn == frame && shown == frame && ! tooBig, "the screen mirror decodes to the firmware's screen");
+        int again = 0;
+        Controller::encodeScreen (frame.data(), shown, [&] (const std::vector<uint8_t>&) { ++again; return true; });
+        check (again == 0, "an unchanged screen sends nothing");
+    }
     juce::MemoryBlock state;
     p->getStateInformation (state);
     std::unique_ptr<FM1Processor> q;
     onUi ([&] { q.reset (dynamic_cast<FM1Processor*> (createPluginFilter())); q->setStateInformation (state.getData(), (int) state.getSize()); });
     check (q->getFirmwareId() == "testfw", "state restores the firmware");
+    check (q->getCc (FWE_SELECT) == 21, "state restores the MIDI mapping");
     onUi ([&] { q.reset(); });
 
     // the UI, both pages, at 1x

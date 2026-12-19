@@ -12,6 +12,7 @@ namespace
     // the computer keyboard as a piano, two rows like most DAWs: A W S E D F T G Y H U J K O L P ; '
     const char* typingRow = "awsedftgyhujkolp;'";
     constexpr int typingFirst = 7;   // 'a' plays C4, key 7 from F3
+    int ccTargetFor (int role) { return role < 0 ? FM1Processor::ccMaster : role; }
 }
 
 PanelComponent::PanelComponent (FM1Processor& p) : proc (p)
@@ -73,6 +74,7 @@ void PanelComponent::timerCallback()
     if (auto l = proc.getLit(); l != shownLit) { shownLit = l; dirty = true; }
     if (auto k = proc.getKeysHeld(); k != shownKeys) { shownKeys = k; dirty = true; }
     if (auto m = proc.params.getRawParameterValue ("master")->load(); m != masterShown) { masterShown = m; dirty = true; }
+    if (auto l = proc.getLearnTarget(); l != learnShown || l >= 0) { learnShown = l; dirty = true; }
     for (int r = 0; r < FWE_N; ++r)
         if (auto t = proc.getEncoderTurns (r); t != turnsShown[(size_t) r]) { turnsShown[(size_t) r] = t; dirty = true; }
     if (dirty)
@@ -82,6 +84,13 @@ void PanelComponent::timerCallback()
 //==============================================================================
 void PanelComponent::drawKnob (juce::Graphics& g, const Knob& k, float angle)
 {
+    if (learnShown == ccTargetFor (k.role))
+    {
+        // waiting for a controller knob: a pulsing white ring
+        const float a = 0.45f + 0.35f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.008f);
+        g.setColour (juce::Colours::white.withAlpha (a));
+        g.drawEllipse (juce::Rectangle<float> (50, 50).withCentre (k.c), 2.5f);
+    }
     g.setColour (juce::Colours::white);
     g.setFont (Theme::mono (12.0f));
     g.drawText (k.label, juce::Rectangle<float> (k.c.x - 50, k.c.y - 42, 100, 16), juce::Justification::centred);
@@ -99,14 +108,29 @@ void PanelComponent::drawKnob (juce::Graphics& g, const Knob& k, float angle)
 
 void PanelComponent::drawButton (juce::Graphics& g, const Button& b, bool down, bool lit, bool green)
 {
-    auto r = b.r.translated (0, down ? 2.0f : 0.0f);
+    // up: the face sits 3 px above its side; pushed: it sinks flush, darker, with a shadow inside its top edge
+    auto r = b.r.translated (0, down ? 3.0f : 0.0f);
+    g.setColour (faceShadow);
+    g.fillRoundedRectangle (b.r.translated (0, 3), 9.0f);
     if (! down)
     {
-        g.setColour (faceShadow);
-        g.fillRoundedRectangle (b.r.translated (0, 3), 9.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.18f));
+        g.fillRoundedRectangle (b.r.translated (0, 5), 9.0f);
     }
-    g.setColour (lit ? faceLit : face);
+    auto top = lit ? faceLit : face;
+    g.setColour (down ? top.darker (0.18f) : top);
     g.fillRoundedRectangle (r, 9.0f);
+    if (down)
+    {
+        juce::ColourGradient inner (juce::Colours::black.withAlpha (0.22f), 0, r.getY(), juce::Colours::transparentBlack, 0, r.getY() + 9, false);
+        g.setGradientFill (inner);
+        g.fillRoundedRectangle (r, 9.0f);
+    }
+    else
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.25f));
+        g.drawLine (r.getX() + 8, r.getY() + 1.0f, r.getRight() - 8, r.getY() + 1.0f, 1.0f);
+    }
     g.setColour (green ? juce::Colour (0xff2fa84f) : (b.bit == FWB_HOME || lit) ? Theme::orange : faceInk);
     g.setFont (Theme::mono (12.0f, true));
     g.drawFittedText (b.label, r.toNearestInt(), juce::Justification::centred, 2, 1.0f);
@@ -114,9 +138,10 @@ void PanelComponent::drawButton (juce::Graphics& g, const Button& b, bool down, 
 
 void PanelComponent::drawKey (juce::Graphics& g, const Key& k, bool on)
 {
-    auto r = k.r;
+    // held keys sink into the keybed too
     g.setColour (keyShadow);
-    g.fillRoundedRectangle (r.translated (0, 4), 20.0f);
+    g.fillRoundedRectangle (k.r.translated (0, 4), 20.0f);
+    auto r = k.r.translated (0, on ? 3.0f : 0.0f);
     if (on)
     {
         // a faint white glow while held
@@ -219,6 +244,11 @@ void PanelComponent::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     auto p = e.position;
+    if (e.mods.isPopupMenu())
+    {
+        if (auto i = knobAt (p); i >= 0) showKnobMenu (i);
+        return;
+    }
     dragKnob = knobAt (p);
     dragAccum = 0;
     if (dragKnob >= 0) return;
@@ -291,6 +321,28 @@ void PanelComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::Mous
 }
 
 bool PanelComponent::keyPressed (const juce::KeyPress&) { return false; }
+
+
+void PanelComponent::showKnobMenu (int index)
+{
+    const int target = ccTargetFor (knobs[(size_t) index].role);
+    const int cc = proc.getCc (target);
+    juce::PopupMenu m;
+    m.addSectionHeader (juce::String (knobs[(size_t) index].label) + (cc >= 0 ? " - MIDI CC " + juce::String (cc) : " - no MIDI CC"));
+    m.addItem (1, "Learn: move a knob on your controller");
+    m.addItem (2, "Clear", cc >= 0);
+    m.addSeparator();
+    m.addItem (3, "All knobs: BeatStep knobs 1-8 (FM-1 A)");
+    m.addItem (4, "All knobs: BeatStep knobs 9-16 (FM-1 B)");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, target] (int r)
+    {
+        if (r == 1) proc.learnCc (target);
+        if (r == 2) proc.setCc (target, -1);
+        if (r == 3) proc.resetCcs (0);
+        if (r == 4) proc.resetCcs (1);
+        repaint();
+    });
+}
 
 bool PanelComponent::keyStateChanged (bool)
 {

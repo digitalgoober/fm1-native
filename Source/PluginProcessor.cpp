@@ -14,6 +14,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout FM1Processor::makeLayout()
     for (int k = 1; k <= 4; ++k)
         l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "knob" + juce::String (k), 1 }, "Knob " + juce::String (k), 0.0f, 1.0f, 0.5f));
     l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "sync", 1 }, "Sync to host", true));
+    l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "channel", 1 }, "MIDI channel", 0, 16, 0,
+                                                      juce::AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return v == 0 ? juce::String ("All") : juce::String (v); })));
     return l;
 }
 
@@ -25,6 +27,10 @@ FM1Processor::FM1Processor()
     for (int k = 0; k < 4; ++k)
         macroParam[k] = params.getRawParameterValue ("knob" + juce::String (k + 1));
     syncParam = params.getRawParameterValue ("sync");
+    channelParam = params.getRawParameterValue ("channel");
+    controller = std::make_unique<Controller> (*this);
+    resetCcs();
+    for (auto& ch : lastCcValue) for (auto& v : ch) v = -1;
 
     for (auto& s : screens)
         s.assign ((size_t) (fwScreenSize * fwScreenSize), 0);
@@ -43,6 +49,7 @@ FM1Processor::FM1Processor()
 
 FM1Processor::~FM1Processor()
 {
+    controller.reset();
     stopTimer();
     timerCallback();
 }
@@ -68,9 +75,65 @@ void FM1Processor::resetResampler()
     interpR.reset();
 }
 
+void FM1Processor::setCc (int target, int cc)
+{
+    if (! juce::isPositiveAndBelow (target, numCcTargets)) return;
+    for (auto& m : ccMap)
+        if (cc >= 0 && m.load() == cc) m.store (-1);    // one knob per CC
+    ccMap[(size_t) target].store (cc);
+}
+
+void FM1Processor::resetCcs (int layout)
+{
+    // the BeatStep's factory knob CCs, eight knobs per FM-1: knobs 1-4 to KNOB1-4, 5-7 to SELECT, ALGORITHM,
+    // PRESETS, 8 to MASTER (layout A: knobs 1-8, layout B: knobs 9-16)
+    const int a[numCcTargets] = { 77, 93, 73, 10, 74, 71, 76, 75 };
+    const int b[numCcTargets] = { 17, 91, 79, 114, 18, 19, 16, 72 };
+    for (int t = 0; t < numCcTargets; ++t)
+        ccMap[(size_t) t].store (layout == 1 ? b[t] : a[t]);
+}
+
+// A mapped CC turns its knob instead of reaching the firmware. Hardware knobs send absolute values
+// (0..127): the change is the number of steps, and pushing past either end keeps turning.
+bool FM1Processor::handleCc (FwApi& api, uint8_t status, uint8_t cc, uint8_t value)
+{
+    if ((status & 0xF0) != 0xB0 || cc > 127) return false;
+    if (auto t = learnTarget.load(); t >= 0)
+    {
+        setCc (t, cc);
+        learnTarget.store (-1);
+        return true;
+    }
+    int target = -1;
+    for (int t = 0; t < numCcTargets; ++t)
+        if (ccMap[(size_t) t].load() == cc) { target = t; break; }
+    if (target < 0) return false;
+
+    auto& last = lastCcValue[status & 0x0F][cc];
+    if (target == ccMaster)
+    {
+        masterParam->store (value / 127.0f);
+        if (auto* p = params.getParameter ("master")) p->setValueNotifyingHost (value / 127.0f);
+        last = value;
+        return true;
+    }
+    int steps = last < 0 ? 0 : (int) value - last;
+    if (steps == 0 && last >= 0 && value == 127) steps = 1;
+    if (steps == 0 && last >= 0 && value == 0) steps = -1;
+    last = value;
+    if (steps != 0)
+    {
+        api.enc (target, steps);
+        encTurns[(size_t) target] += steps;
+    }
+    return true;
+}
+
 void FM1Processor::turnEncoder (int role, int steps)
 {
     if (role < 0 || role >= FWE_N || steps == 0) return;
+    encTurns[(size_t) role] += steps;
+    const juce::SpinLock::ScopedLockType sl (encoderWriteLock);
     const auto scope = fifo.write (1);
     if (scope.blockSize1 > 0) cmds[(size_t) scope.startIndex1] = { role, steps };
     else if (scope.blockSize2 > 0) cmds[(size_t) scope.startIndex2] = { role, steps };
@@ -129,6 +192,20 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     hostBpm.store (bpm);
     hostPlaying.store (playing);
 
+    // the host's MIDI, on this instance's channel only (when one is set)
+    const int channel = juce::roundToInt (channelParam->load());
+    if (channel > 0)
+    {
+        juce::MidiBuffer kept;
+        for (const auto m : midi)
+        {
+            auto msg = m.getMessage();
+            if (msg.getChannel() == 0 || msg.getChannel() == channel)
+                kept.addEvent (msg, m.samplePosition);
+        }
+        midi.swapWith (kept);
+    }
+
     // keys held by MIDI, for the panel's glow
     uint32_t held = midiKeys.load();
     for (const auto m : midi)
@@ -148,12 +225,12 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     auto& api = module->api;
 
     // the editor's buttons, keys and knobs
-    if (auto b = uiButtons.load(); b != sentButtons) { api.buttons (b); sentButtons = b; }
-    if (auto k = uiKeys.load(); k != sentKeys) { api.keys (k); sentKeys = k; }
+    if (auto b = uiButtons.load() | controller->buttons.load(); b != sentButtons) { api.buttons (b); sentButtons = b; }
+    if (auto k = uiKeys.load() | controller->keys.load(); k != sentKeys) { api.keys (k); sentKeys = k; }
     {
         const auto scope = fifo.read (fifo.getNumReady());
-        for (int i = 0; i < scope.blockSize1; ++i) { auto c = cmds[(size_t) (scope.startIndex1 + i)]; api.enc (c.role, c.steps); encTurns[(size_t) c.role] += c.steps; }
-        for (int i = 0; i < scope.blockSize2; ++i) { auto c = cmds[(size_t) (scope.startIndex2 + i)]; api.enc (c.role, c.steps); encTurns[(size_t) c.role] += c.steps; }
+        for (int i = 0; i < scope.blockSize1; ++i) { auto c = cmds[(size_t) (scope.startIndex1 + i)]; api.enc (c.role, c.steps); }
+        for (int i = 0; i < scope.blockSize2; ++i) { auto c = cmds[(size_t) (scope.startIndex2 + i)]; api.enc (c.role, c.steps); }
     }
     if (auto v = masterParam->load(); v != lastMaster)
     {
@@ -179,6 +256,11 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     {
         if (m.numBytes < 1 || m.numBytes > 3 || m.data[0] == 0xF0) continue;
         add (m.samplePosition, m.data[0], m.numBytes > 1 ? m.data[1] : 0, m.numBytes > 2 ? m.data[2] : 0);
+    }
+    {
+        uint8_t s, a, b;
+        while (controller->popMidi (s, a, b))
+            add (0, s, a, b);
     }
     const bool sync = syncParam->load() > 0.5f;
     if (sync && playing && bpm > 0.0)
@@ -216,7 +298,9 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     for (int i = 0; i < ne; ++i)
     {
         if (evs[(size_t) i].pos > cur) { renderSpan (cur, evs[(size_t) i].pos); cur = evs[(size_t) i].pos; }
-        api.midi (evs[(size_t) i].s, evs[(size_t) i].a, evs[(size_t) i].b);
+        auto& ev = evs[(size_t) i];
+        if (! handleCc (api, ev.s, ev.a, ev.b))
+            api.midi (ev.s, ev.a, ev.b);
     }
     if (cur < n) renderSpan (cur, n);
     midi.clear();
@@ -357,6 +441,11 @@ void FM1Processor::getStateInformation (juce::MemoryBlock& dest)
     auto state = params.copyState();
     state.setProperty ("firmware", getFirmwareId(), nullptr);
     state.setProperty ("uiScale", uiScaleStep.load(), nullptr);
+    juce::StringArray ccs;
+    for (auto& m : ccMap) ccs.add (juce::String (m.load()));
+    state.setProperty ("ccMap", ccs.joinIntoString (","), nullptr);
+    state.setProperty ("controllerId", controller->getIdentifier(), nullptr);
+    state.setProperty ("controllerName", controller->getName(), nullptr);
     {
         const juce::ScopedLock sl (saveLock);
         if (saveImage.getSize() > 0)
@@ -376,6 +465,28 @@ void FM1Processor::setStateInformation (const void* data, int size)
     juce::MemoryBlock save;
     save.fromBase64Encoding (state.getProperty ("save").toString());
     uiScaleStep.store ((int) state.getProperty ("uiScale", 0));
+    if (state.hasProperty ("ccMap"))
+    {
+        auto ccs = juce::StringArray::fromTokens (state.getProperty ("ccMap").toString(), ",", "");
+        for (int t = 0; t < numCcTargets && t < ccs.size(); ++t)
+            ccMap[(size_t) t].store (ccs[t].getIntValue());
+    }
+    state.removeProperty ("ccMap", nullptr);
+    {
+        auto cid = state.getProperty ("controllerId").toString(), cname = state.getProperty ("controllerName").toString();
+        state.removeProperty ("controllerId", nullptr);
+        state.removeProperty ("controllerName", nullptr);
+        if (cid != controller->getIdentifier() || cname != controller->getName())
+        {
+            if (juce::MessageManager::existsAndIsCurrentThread())
+                controller->open (cid, cname);
+            else
+                juce::MessageManager::callAsync ([self = juce::WeakReference<FM1Processor> (this), cid, cname]
+                {
+                    if (auto* p = self.get()) p->controller->open (cid, cname);
+                });
+        }
+    }
     state.removeProperty ("firmware", nullptr);
     state.removeProperty ("save", nullptr);
     state.removeProperty ("uiScale", nullptr);

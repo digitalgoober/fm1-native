@@ -182,6 +182,49 @@ void FM1Editor::showScaleMenu()
     });
 }
 
+void FM1Editor::showControllerMenu()
+{
+    auto ins = juce::MidiInput::getAvailableDevices();
+    juce::PopupMenu m;
+    m.addSectionHeader ("This instance's controller");
+    m.addItem (1, "None", true, ! proc.controller->isOpen());
+    for (int i = 0; i < ins.size(); ++i)
+    {
+        auto nm = Controller::displayName (ins[i], ins);
+        auto label = nm + (ins[i].name.containsIgnoreCase ("VIBE FM Link") ? "  (FM-1, full control + screen)" : juce::String());
+        m.addItem (100 + i, label, true, proc.controller->getIdentifier() == ins[i].identifier);
+    }
+    if (ins.isEmpty()) m.addItem (2, "No MIDI devices found", false, false);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&content), [this, ins] (int r)
+    {
+        if (r == 1) proc.controller->close();
+        else if (r >= 100 && r - 100 < ins.size())
+        {
+            auto& d = ins.getReference (r - 100);
+            if (! proc.controller->open (d.identifier, Controller::displayName (d, ins)))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "FM-1 Native",
+                                                        "Could not open " + d.name + ". Another app may be using it.");
+        }
+        content.repaint();
+    });
+}
+
+void FM1Editor::showChannelMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Host MIDI channel");
+    m.addItem (100, "All channels", true, proc.getChannel() == 0);
+    for (int c = 1; c <= 16; ++c)
+        m.addItem (c, "Channel " + juce::String (c), true, proc.getChannel() == c);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&content), [this] (int r)
+    {
+        if (r == 0) return;
+        if (auto* p = proc.params.getParameter ("channel"))
+            p->setValueNotifyingHost (p->convertTo0to1 ((float) (r == 100 ? 0 : r)));
+        content.repaint();
+    });
+}
+
 //==============================================================================
 void FM1Editor::Content::paint (juce::Graphics& g)
 {
@@ -212,13 +255,22 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     nav (ed.navHub(), "FIRMWARE HUB", ed.hubShown);
 
     g.setFont (Theme::mono (11.0f));
-    auto x = W - 640;
     g.setColour (ed.midiFlash > 0 ? Theme::orange : Theme::rule);
-    g.fillEllipse ((float) x, 24, 8, 8);
-    g.setColour (Theme::grey);
-    g.drawText ("MIDI IN", x + 14, 14, 70, 28, juce::Justification::centredLeft);
+    g.fillEllipse ((float) W - 728, 24, 8, 8);
+
+    // this instance's own controller (an FM-1 with VIBE FM Link...), and its MIDI channel
+    auto ca = ed.controllerArea();
+    auto& ctl = *p.controller;
     g.setColour (Theme::ink);
-    g.drawText (p.getFirmwareRate() ? juce::String (p.getFirmwareRate() / 1000.0, 1) + " KHZ" : juce::String(), x + 82, 14, 90, 28, juce::Justification::centredLeft);
+    g.drawRect (ca.toFloat(), 1.5f);
+    juce::String cname = ctl.getName().isEmpty() ? juce::String ("NO CONTROLLER")
+                       : ctl.getName().toUpperCase() + (ctl.isOpen() ? (ctl.isMirroring() ? juce::String::fromUTF8 (" Â· SCREEN") : juce::String()) : juce::String (" (OFF)"));
+    g.setColour (ctl.isOpen() ? Theme::ink : Theme::grey);
+    g.drawText (cname, ca.reduced (8, 0), juce::Justification::centredLeft, true);
+    auto cha = ed.channelArea();
+    g.setColour (Theme::ink);
+    g.drawRect (cha.toFloat(), 1.5f);
+    g.drawText ("CH " + (p.getChannel() == 0 ? juce::String ("ALL") : juce::String (p.getChannel())), cha, juce::Justification::centred);
 
     const bool sync = p.params.getRawParameterValue ("sync")->load() > 0.5f;
     auto sa = ed.syncArea();
@@ -307,6 +359,8 @@ void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)
     if (ed.navPlay().contains (pos)) ed.showPage (false);
     else if (ed.navHub().contains (pos)) ed.showPage (true);
     else if (ed.scaleArea().contains (pos)) ed.showScaleMenu();
+    else if (ed.controllerArea().contains (pos)) ed.showControllerMenu();
+    else if (ed.channelArea().contains (pos)) ed.showChannelMenu();
     else if (ed.syncArea().contains (pos))
     {
         auto* s = ed.proc.params.getParameter ("sync");

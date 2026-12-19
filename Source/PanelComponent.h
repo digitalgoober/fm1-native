@@ -34,6 +34,8 @@ private:
     void drawKnob (juce::Graphics&, const Knob&, float angle);
     void drawButton (juce::Graphics&, const Button&, bool down, bool lit, bool green);
     void drawKey (juce::Graphics&, const Key&, bool on);
+    void showKnobMenu (int index);
+    int learnShown = -1;
 
     FM1Processor& proc;
     juce::Image screen { juce::Image::RGB, fwScreenSize, fwScreenSize, true };
