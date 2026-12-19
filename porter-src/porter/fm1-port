@@ -103,7 +103,7 @@ fi
 mkdir -p build/gen
 if [ -f tools/build.py ] && grep -q "^def generate" tools/build.py; then
     log "generating tables and fonts"
-    env -u CC -u LD -u OBJCOPY -u CFLAGS "$PY" -c 'import sys; sys.path.insert(0, "tools"); sys.argv = ["build.py"]; import build; build.generate()' >/dev/null
+    env -u CC -u LD -u OBJCOPY -u CFLAGS "$PY" -c 'import sys; sys.path.insert(0, "tools"); sys.argv = ["build.py"]; import build; build.generate()' >&2
 fi
 
 obj="$out.fw.o"
