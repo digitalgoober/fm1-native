@@ -11,7 +11,7 @@ permissions:
   contents: write
 jobs:
   ports:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
