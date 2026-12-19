@@ -216,6 +216,11 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         else if (msg.isNoteOff() && k >= 0 && k < fwNumKeys) held &= ~(1u << k);
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) held = 0;
         if (msg.isNoteOn()) midiActivity.fetch_add (1);
+        if (m.numBytes >= 1 && m.numBytes <= 3 && m.data[0] < 0xF0)
+        {
+            lastMidi.store ((uint32_t) m.data[0] << 16 | (uint32_t) (m.numBytes > 1 ? m.data[1] : 0) << 8 | (uint32_t) (m.numBytes > 2 ? m.data[2] : 0));
+            midiActivity.fetch_add (1);
+        }
     }
     midiKeys.store (held);
 

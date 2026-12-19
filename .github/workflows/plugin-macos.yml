@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64 -DFM1_PORTS_REPO="${{ github.repository }}"
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build
         run: cmake --build build --config Release --target FM1Native_VST3 FM1Native_AU FM1Native_Standalone -- -quiet
       - name: Sign (ad hoc) and package

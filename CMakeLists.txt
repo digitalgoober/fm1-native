@@ -14,7 +14,7 @@ else()
 endif()
 
 # where the plugin looks for downloadable firmware builds (a GitHub release per platform)
-set(FM1_PORTS_REPO "digitalgoober/fm1-native" CACHE STRING "owner/repo whose releases hold the firmware builds")
+set(FM1_PORTS_REPO "digitalgoober/fm1-native-builds" CACHE STRING "owner/repo whose releases hold the firmware builds")
 
 juce_add_plugin(FM1Native
     PRODUCT_NAME "FM-1 Native"

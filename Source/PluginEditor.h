@@ -47,6 +47,7 @@ private:
     juce::Rectangle<int> navPlay() const   { return { 205, 13, 62, 28 }; }
     juce::Rectangle<int> navHub() const    { return { 267, 13, 128, 28 }; }
     juce::Rectangle<int> syncArea() const  { return { baseW - 380, 14, 120, 28 }; }
+    juce::Rectangle<int> learnArea() const      { return { 410, 13, 110, 28 }; }
     juce::Rectangle<int> controllerArea() const { return { baseW - 708, 14, 240, 28 }; }
     juce::Rectangle<int> channelArea() const    { return { baseW - 460, 14, 72, 28 }; }
     void showControllerMenu();

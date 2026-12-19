@@ -95,6 +95,17 @@ void PanelComponent::drawKnob (juce::Graphics& g, const Knob& k, float angle)
     g.setFont (Theme::mono (12.0f));
     g.drawText (k.label, juce::Rectangle<float> (k.c.x - 50, k.c.y - 42, 100, 16), juce::Justification::centred);
 
+    if (learnMode)
+    {
+        // which CC turns this knob
+        const int cc = proc.getCc (ccTargetFor (k.role));
+        auto tag = juce::Rectangle<float> (k.c.x - 28, k.c.y + 24, 56, 16);
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (tag, 4.0f);
+        g.setColour (juce::Colours::white);
+        g.setFont (Theme::mono (10.0f, true));
+        g.drawText (cc >= 0 ? "CC " + juce::String (cc) : juce::String ("--"), tag, juce::Justification::centred);
+    }
     auto r = juce::Rectangle<float> (38, 38).withCentre (k.c);
     g.setColour (juce::Colours::black.withAlpha (0.35f));
     g.fillEllipse (r.translated (0, 3));
@@ -244,6 +255,16 @@ void PanelComponent::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     auto p = e.position;
+    if (learnMode)
+    {
+        if (auto i = knobAt (p); i >= 0)
+        {
+            const int target = ccTargetFor (knobs[(size_t) i].role);
+            proc.learnCc (proc.getLearnTarget() == target ? -1 : target);
+            repaint();
+        }
+        return;
+    }
     if (e.mods.isPopupMenu())
     {
         if (auto i = knobAt (p); i >= 0) showKnobMenu (i);

@@ -54,6 +54,7 @@ public:
     double getHostBpm() const        { return hostBpm.load(); }
     bool isHostPlaying() const       { return hostPlaying.load(); }
     uint32_t getMidiActivity() const { return midiActivity.load(); }
+    uint32_t getLastMidi() const     { return lastMidi.load(); }   // status << 16 | data1 << 8 | data2, 0 = none yet
     float getCpu() const             { return cpu.load(); }
     int getEncoderTurns (int role) const { return encTurns[(size_t) role].load(); }
 
@@ -123,7 +124,7 @@ private:
     std::atomic<float> peak { 0.0f }, cpu { 0.0f };
     std::atomic<double> hostBpm { 120.0 };
     std::atomic<bool> hostPlaying { false };
-    std::atomic<uint32_t> midiActivity { 0 };
+    std::atomic<uint32_t> midiActivity { 0 }, lastMidi { 0 };
 
     // saves: the audio thread copies the firmware's save image here after it changes
     juce::CriticalSection saveLock;

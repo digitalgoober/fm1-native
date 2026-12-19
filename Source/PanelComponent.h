@@ -12,6 +12,7 @@ public:
 
     static constexpr int width = 892, height = 540;
     static constexpr int screenX = 234, screenY = 42;   // the display, at whole pixels
+    bool learnMode = false;   // MIDI LEARN in the top bar: click a knob, then move a controller knob
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;

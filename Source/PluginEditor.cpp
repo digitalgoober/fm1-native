@@ -253,6 +253,17 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     };
     nav (ed.navPlay(), "PLAY", ! ed.hubShown);
     nav (ed.navHub(), "FIRMWARE HUB", ed.hubShown);
+    if (! ed.hubShown)
+    {
+        auto la = ed.learnArea();
+        const bool on = ed.panel.learnMode;
+        if (on) { g.setColour (Theme::orange); g.fillRect (la); }
+        g.setColour (on ? Theme::orange : Theme::ink);
+        g.drawRect (la.toFloat(), 1.5f);
+        g.setColour (on ? juce::Colours::white : Theme::ink);
+        g.setFont (Theme::mono (12.0f));
+        g.drawText ("MIDI LEARN", la, juce::Justification::centred);
+    }
 
     g.setFont (Theme::mono (11.0f));
     g.setColour (ed.midiFlash > 0 ? Theme::orange : Theme::rule);
@@ -347,8 +358,22 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     g.fillEllipse (20, (float) H - 20, 8, 8);
     g.setColour (Theme::grey);
     g.drawText (left, 34, H - 30, 420, 28, juce::Justification::centredLeft, true);
-    g.drawText (ed.hubShown ? juce::String::fromUTF8 ("INSTALLS STRAIGHT INTO THE PLUGIN · NO RESTART") : juce::String::fromUTF8 ("KEYS A-; PLAY NOTES · SAVES WITH YOUR SET"),
-                460, H - 30, 480, 28, juce::Justification::centredLeft);
+    juce::String hint = ed.hubShown ? juce::String::fromUTF8 ("INSTALLS STRAIGHT INTO THE PLUGIN · NO RESTART")
+                                    : juce::String::fromUTF8 ("KEYS A-; PLAY NOTES · SAVES WITH YOUR SET");
+    if (! ed.hubShown && ed.panel.learnMode)
+        hint = p.getLearnTarget() >= 0 ? "NOW MOVE A KNOB ON YOUR CONTROLLER" : "CLICK A KNOB ON THE FM-1, THEN MOVE A CONTROLLER KNOB";
+    g.drawText (hint, 460, H - 30, 420, 28, juce::Justification::centredLeft);
+    // the last MIDI the host sent this instance: shows whether a controller's knobs arrive at all
+    if (auto lm = p.getLastMidi())
+    {
+        const int st = (int) (lm >> 16), d1 = (int) ((lm >> 8) & 127), d2 = (int) (lm & 127), ch = (st & 15) + 1;
+        juce::String what = (st & 0xF0) == 0xB0 ? "CC " + juce::String (d1) + " = " + juce::String (d2)
+                          : (st & 0xF0) == 0x90 ? "NOTE " + juce::String (d1)
+                          : (st & 0xF0) == 0x80 ? "NOTE OFF " + juce::String (d1)
+                          : (st & 0xF0) == 0xE0 ? juce::String ("PITCH BEND") : "MIDI " + juce::String::toHexString (st);
+        g.setColour (ed.midiFlash > 0 ? Theme::orange : Theme::grey);
+        g.drawText ("IN: " + what + " CH" + juce::String (ch), W - 400, H - 30, 250, 28, juce::Justification::centredRight);
+    }
     g.setColour (Theme::ink);
     g.drawText ("CPU " + juce::String (juce::roundToInt (p.getCpu() * 100.0f)).paddedLeft ('0', 2) + "%", W - 140, H - 30, 120, 28, juce::Justification::centredRight);
 }
@@ -360,6 +385,13 @@ void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)
     else if (ed.navHub().contains (pos)) ed.showPage (true);
     else if (ed.scaleArea().contains (pos)) ed.showScaleMenu();
     else if (ed.controllerArea().contains (pos)) ed.showControllerMenu();
+    else if (! ed.hubShown && ed.learnArea().contains (pos))
+    {
+        ed.panel.learnMode = ! ed.panel.learnMode;
+        if (! ed.panel.learnMode) ed.proc.learnCc (-1);
+        ed.panel.repaint();
+        repaint();
+    }
     else if (ed.channelArea().contains (pos)) ed.showChannelMenu();
     else if (ed.syncArea().contains (pos))
     {
