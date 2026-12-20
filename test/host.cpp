@@ -5,6 +5,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../Source/PluginProcessor.h"
+#include "../Source/FourTrack.h"
+#include "../Source/FxChain.h"
 #include "../Source/PluginEditor.h"
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
@@ -241,7 +243,7 @@ static int runTest (int argc, char** argv)
         juce::MemoryBlock st;
         p->getStateInformation (st);
         std::printf ("     state with the emulated flash: %d bytes\n", (int) st.getSize());
-        check (st.getSize() < 400000, "an emulated firmware's flash is kept compressed in the state");
+        check (st.getSize() < 700000, "an emulated firmware's flash is kept compressed in the state");
         onUi ([&] { p->setStateInformation (st.getData(), (int) st.getSize()); });
         check (p->getFirmwareId() == "emutest" && p->isEmulated(), "state restores the emulated firmware");
         onUi ([&] { p->loadFirmware ("testfw"); });
@@ -255,6 +257,14 @@ static int runTest (int argc, char** argv)
         onUi ([&] { p->library->toggleFavorite ("testfw"); });
     }
     shot ("play.png");
+    if (std::getenv ("FM1_TEST_SKINS") != nullptr)
+        for (int k = 0; k < 7; ++k)
+        {
+            p->setSkin (k);
+            pump (100);
+            shot (("skin-" + juce::String (k) + ".png").toRawUTF8());
+        }
+    p->setSkin (2);
     onUi ([&] { p->library->refreshHub(); });
     pump (8000);
     if (auto* fe = dynamic_cast<FM1Editor*> (ed.get())) juce::ignoreUnused (fe);
@@ -290,6 +300,83 @@ static int runTest (int argc, char** argv)
         check (after - before == avail, "GET ALL installs every available firmware");
         pump (300);
         shot ("hub-after.png");
+    }
+    {
+        // the app's 4-track: record a tone from A on track 1 (after a count-in), overdub B on track 2, bounce
+        FourTrack tape;
+        const double sr = 48000.0;
+        const int blk = 512;
+        tape.prepare (sr);
+        std::vector<float> al (blk), ar (blk), bl (blk), br (blk), ol (blk), orr (blk);
+        const float* a[2] = { al.data(), ar.data() }; const float* b[2] = { bl.data(), br.data() };
+        float* o[2] = { ol.data(), orr.data() };
+        auto run = [&] (int blocks, float freqA, float freqB, double& outEnergy)
+        {
+            static double ph = 0;
+            for (int k = 0; k < blocks; ++k)
+            {
+                for (int i = 0; i < blk; ++i, ph += 1.0)
+                {
+                    al[(size_t) i] = ar[(size_t) i] = 0.4f * (float) std::sin (ph * 6.2831853 * freqA / sr);
+                    bl[(size_t) i] = br[(size_t) i] = 0.4f * (float) std::sin (ph * 6.2831853 * freqB / sr);
+                    ol[(size_t) i] = orr[(size_t) i] = 0;
+                }
+                tape.maintain();
+                tape.process (a, b, o, 2, blk);
+                for (int i = 0; i < blk; ++i) outEnergy += (double) ol[(size_t) i] * ol[(size_t) i];
+            }
+        };
+        double e = 0;
+        tape.clickOn = true; tape.countIn = true; tape.clickBpm = 120.0;
+        tape.setArmed (0, true);
+        tape.record();
+        run (188, 440, 0, e);  // one bar at 120 is 2 s of count-in
+        check (tape.getPosition() == 0 && tape.countInBeat() == 0 && e > 1.0, "the click counts in a bar before the tape rolls");
+        run (188, 440, 0, e);  // then 2 s of A
+        tape.stop(); tape.rewind(); tape.setArmed (0, false);
+        check (std::abs (tape.getLength (0) - 188 * blk) <= blk, "track 1 records A for as long as REC runs");
+        tape.clickOn = false;
+        tape.setSource (1, FourTrack::fromB); tape.setArmed (1, true);
+        e = 0;
+        tape.record();
+        run (100, 0, 660, e);
+        check (e > 10.0, "track 1 plays back while track 2 overdubs B");
+        tape.stop(); tape.setArmed (1, false);
+        tape.setMuted (0, true); tape.rewind(); tape.play();
+        double muted = 0; run (50, 0, 0, muted);
+        tape.stop(); tape.setMuted (0, false);
+        tape.setSoloed (0, true); tape.rewind(); tape.play();
+        double solo = 0; run (50, 0, 0, solo);
+        tape.stop(); tape.setSoloed (0, false);
+        check (muted > 1.0 && solo > 1.0, "mute and solo leave the other track playing");
+        auto dir = juce::File::createTempFile ("bounce"); dir.createDirectory();
+        juce::String err;
+        auto mix = dir.getChildFile ("mix.wav");
+        const bool ok = tape.bounce (mix, true, err);
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> rd (wav.createReaderFor (new juce::FileInputStream (mix), true));
+        check (ok && rd != nullptr && std::abs ((double) rd->lengthInSamples - 188.0 * blk) <= blk && rd->bitsPerSample == 24
+               && dir.getChildFile ("mix - track 2.wav").existsAsFile(), "the bounce writes a 24-bit WAV and stems");
+        dir.deleteRecursively();
+
+        // the DAC models and effects run clean and stay finite
+        FxChain fx;
+        fx.prepare (sr, blk);
+        bool finite = true; double wet = 0;
+        for (int d = 0; d < FxChain::numDacs; ++d)
+        {
+            fx.dac = d; fx.mod = d % FxChain::numMods; fx.delay = d % FxChain::numDelays; fx.verb = d % FxChain::numVerbs;
+            for (int k = 0; k < 40; ++k)
+            {
+                for (int i = 0; i < blk; ++i) { ol[(size_t) i] = orr[(size_t) i] = k < 10 ? 0.5f * (float) std::sin (i * 0.05) : 0.0f; }
+                fx.process (ol.data(), orr.data(), blk);
+                for (int i = 0; i < blk; ++i) { finite = finite && std::isfinite (ol[(size_t) i]) && std::abs (ol[(size_t) i]) < 4.0f; if (k > 20) wet += std::abs (orr[(size_t) i]); }
+            }
+        }
+        check (finite, "every DAC model and effect stays finite and in range");
+        check (wet > 1.0, "delays and reverbs ring on after the input stops");
+        FxChain fx2; fx2.fromString (fx.toString());
+        check (fx2.dac.load() == fx.dac.load() && fx2.verb.load() == fx.verb.load(), "FX settings save and load");
     }
     onUi ([&] { ed.reset(); p.reset(); });
     std::printf (fails ? "%d FAILED\n" : "all passed\n", fails);

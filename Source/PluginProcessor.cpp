@@ -536,6 +536,7 @@ void FM1Processor::getStateInformation (juce::MemoryBlock& dest)
     state.setProperty ("firmware", getFirmwareId(), nullptr);
     state.setProperty ("uiScale", uiScaleStep.load(), nullptr);
     state.setProperty ("side", side.load(), nullptr);
+    state.setProperty ("skin", skin.load(), nullptr);
     juce::StringArray ccs;
     for (auto& m : ccMap) ccs.add (juce::String (m.load()));
     state.setProperty ("ccMap", ccs.joinIntoString (","), nullptr);
@@ -581,6 +582,8 @@ void FM1Processor::setStateInformation (const void* data, int size)
     uiScaleStep.store ((int) state.getProperty ("uiScale", 0));
     if (state.hasProperty ("side")) setSide ((int) state.getProperty ("side"));
     state.removeProperty ("side", nullptr);
+    if (state.hasProperty ("skin")) setSkin ((int) state.getProperty ("skin"));
+    state.removeProperty ("skin", nullptr);
     if (state.hasProperty ("ccMap"))
     {
         auto ccs = juce::StringArray::fromTokens (state.getProperty ("ccMap").toString(), ",", "");

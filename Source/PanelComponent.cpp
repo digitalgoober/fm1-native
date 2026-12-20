@@ -1,14 +1,9 @@
 #include "PanelComponent.h"
 #include "Theme.h"
+#include "Skins.h"
 
 namespace
 {
-    const juce::Colour body1 { 0xffff6a2a }, body2 { 0xfff0561a }, tray { 0xffe04c12 }, bed { 0xffe8521a };
-    const juce::Colour key1 { 0xffee5a20 }, key2 { 0xffff7a3e }, keyShadow { 0xffb8400e }, slit { 0xff3a2a24 };
-    const juce::Colour keyOn1 { 0xfff2622a }, keyOn2 { 0xffff8f5c }, slitOn { 0xfffbe9e0 };
-    const juce::Colour face { 0xffb3b2ae }, faceShadow { 0xff85847f }, faceLit { 0xffd9d8d3 }, faceInk { 0xff2a2a2a };
-    const juce::Colour bezel { 0xff0b0b0c };
-
     // the computer keyboard as a piano, two rows like most DAWs: A W S E D F T G Y H U J K O L P ; '
     const char* typingRow = "awsedftgyhujkolp;'";
     constexpr int typingFirst = 7;   // 'a' plays C4, key 7 from F3
@@ -91,7 +86,7 @@ void PanelComponent::drawKnob (juce::Graphics& g, const Knob& k, float angle)
         g.setColour (juce::Colours::white.withAlpha (a));
         g.drawEllipse (juce::Rectangle<float> (50, 50).withCentre (k.c), 2.5f);
     }
-    g.setColour (juce::Colours::white);
+    g.setColour (pal.bodyInk);
     g.setFont (Theme::mono (12.0f));
     g.drawText (k.label, juce::Rectangle<float> (k.c.x - 50, k.c.y - 42, 100, 16), juce::Justification::centred);
 
@@ -121,14 +116,14 @@ void PanelComponent::drawButton (juce::Graphics& g, const Button& b, bool down, 
 {
     // up: the face sits 3 px above its side; pushed: it sinks flush, darker, with a shadow inside its top edge
     auto r = b.r.translated (0, down ? 3.0f : 0.0f);
-    g.setColour (faceShadow);
+    g.setColour (pal.faceShadow);
     g.fillRoundedRectangle (b.r.translated (0, 3), 9.0f);
     if (! down)
     {
         g.setColour (juce::Colours::black.withAlpha (0.18f));
         g.fillRoundedRectangle (b.r.translated (0, 5), 9.0f);
     }
-    auto top = lit ? faceLit : face;
+    auto top = lit ? pal.faceLit : pal.face;
     g.setColour (down ? top.darker (0.18f) : top);
     g.fillRoundedRectangle (r, 9.0f);
     if (down)
@@ -142,7 +137,7 @@ void PanelComponent::drawButton (juce::Graphics& g, const Button& b, bool down, 
         g.setColour (juce::Colours::white.withAlpha (0.25f));
         g.drawLine (r.getX() + 8, r.getY() + 1.0f, r.getRight() - 8, r.getY() + 1.0f, 1.0f);
     }
-    g.setColour (green ? juce::Colour (0xff2fa84f) : (b.bit == FWB_HOME || lit) ? Theme::orange : faceInk);
+    g.setColour (green ? juce::Colour (0xff2fa84f) : (b.bit == FWB_HOME || lit) ? pal.accent : pal.faceInk);
     g.setFont (Theme::mono (12.0f, true));
     g.drawFittedText (b.label, r.toNearestInt(), juce::Justification::centred, 2, 1.0f);
 }
@@ -150,7 +145,7 @@ void PanelComponent::drawButton (juce::Graphics& g, const Button& b, bool down, 
 void PanelComponent::drawKey (juce::Graphics& g, const Key& k, bool on)
 {
     // held keys sink into the keybed too
-    g.setColour (keyShadow);
+    g.setColour (pal.keyShadow);
     g.fillRoundedRectangle (k.r.translated (0, 4), 20.0f);
     auto r = k.r.translated (0, on ? 3.0f : 0.0f);
     if (on)
@@ -159,31 +154,50 @@ void PanelComponent::drawKey (juce::Graphics& g, const Key& k, bool on)
         g.setColour (juce::Colours::white.withAlpha (0.12f));
         g.fillRoundedRectangle (r.expanded (4), 24.0f);
     }
-    juce::ColourGradient grad (on ? keyOn1 : key1, r.getX(), 0, on ? keyOn1 : key1, r.getRight(), 0, false);
-    grad.addColour (0.5, on ? keyOn2 : key2);
+    juce::ColourGradient grad (on ? pal.keyOn1 : pal.key1, r.getX(), 0, on ? pal.keyOn1 : pal.key1, r.getRight(), 0, false);
+    grad.addColour (0.5, on ? pal.keyOn2 : pal.key2);
     g.setGradientFill (grad);
     g.fillRoundedRectangle (r, 20.0f);
 
     const bool tall = k.semitone == 25;
     auto s = juce::Rectangle<float> (r.getCentreX() - 2.5f, r.getY() + (tall ? 16.0f : 22.0f), 5.0f, tall ? 48.0f : 36.0f);
-    g.setColour (on ? slitOn : slit);
+    g.setColour (on ? pal.slitOn : pal.slit);
     g.fillRoundedRectangle (s, 2.5f);
     if (k.label != nullptr)
     {
-        g.setColour (juce::Colours::white);
+        g.setColour (pal.keyInk);
         g.setFont (Theme::mono (10.0f));
         g.drawText (k.label, juce::Rectangle<float> (r.getX(), r.getBottom() - 24, r.getWidth(), 14), juce::Justification::centred);
     }
 }
 
+void PanelComponent::Palette::set (const Skin& s)
+{
+    body2 = s.body; body1 = s.body.brighter (0.12f); tray = s.body.darker (0.12f); bed = s.body.darker (0.06f);
+    key1 = s.keys; key2 = s.keys.brighter (0.15f); keyShadow = s.keys.darker (0.45f);
+    keyOn1 = s.keys.brighter (0.05f); keyOn2 = s.keys.brighter (0.3f);
+    const bool lightKeys = s.keys.getPerceivedBrightness() > 0.35f;
+    slit = lightKeys ? s.keys.darker (2.2f) : s.keys.brighter (0.9f);
+    slitOn = juce::Colour (0xfffbe9e0);
+    bodyInk = s.body.getPerceivedBrightness() > 0.6f ? s.ink : juce::Colours::white;
+    if (s.body.getPerceivedBrightness() > 0.6f && s.ink.getPerceivedBrightness() > 0.6f) bodyInk = juce::Colour (0xff2a2a2a);
+    keyInk = s.keys.getPerceivedBrightness() > 0.6f ? s.ink : juce::Colours::white;
+    face = s.buttons; faceShadow = s.buttons.darker (0.35f); faceLit = s.buttons.brighter (0.3f); faceInk = s.ink;
+    screw = s.body.getPerceivedBrightness() > 0.35f ? s.body.darker (2.5f) : s.body.brighter (0.6f);
+    // the lit and HOME labels: orange on neutral buttons, else white or the ink, whichever reads
+    accent = s.buttons.getSaturation() < 0.25f ? Theme::orange
+           : s.buttons.getPerceivedBrightness() > 0.62f ? s.ink : juce::Colours::white;
+}
+
 void PanelComponent::paint (juce::Graphics& g)
 {
+    if (skinShown != proc.getSkin()) { skinShown = proc.getSkin(); pal.set (skinAt (skinShown)); }
     auto all = getLocalBounds().toFloat();
 
     // body
     g.setColour (juce::Colours::black.withAlpha (0.18f));
     g.fillRoundedRectangle (all.reduced (6).translated (0, 8), 34.0f);
-    g.setGradientFill (juce::ColourGradient (body1, 0, 0, body2, 0, (float) height, false));
+    g.setGradientFill (juce::ColourGradient (pal.body1, 0, 0, pal.body2, 0, (float) height, false));
     g.fillRoundedRectangle (all, 34.0f);
     g.setColour (juce::Colour (0x40ffffff));
     g.drawRoundedRectangle (all.reduced (1.0f), 33.0f, 1.0f);
@@ -197,27 +211,27 @@ void PanelComponent::paint (juce::Graphics& g)
     }
 
     // trays, buttons
-    g.setColour (tray);
+    g.setColour (pal.tray);
     g.fillRoundedRectangle (52, 230, 140, 44, 12.0f);
     g.fillRoundedRectangle (516, 150, 350, 124, 12.0f);
     const uint32_t held = mouseButtons | proc.getButtonsHeld();
     for (auto& b : buttons)
         drawButton (g, b, (held >> b.bit) & 1u, (shownLit >> b.bit) & 1u, b.bit == FWB_PLAY && ((shownLit >> 14) & 1u));
-    g.setColour (juce::Colour (0xff2a1a14));
+    g.setColour (pal.screw);
     g.fillEllipse (689, 211, 4, 4);
 
     // screen: the firmware's 240 x 240, one screen pixel per pixel, scaled only by whole numbers
-    g.setColour (bezel);
+    g.setColour (pal.bezel);
     g.fillRoundedRectangle (216, 26, 276, 272, 22.0f);
     g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
     g.drawImageAt (screen, screenX, screenY);
 
     // keybed
-    g.setColour (bed);
+    g.setColour (pal.bed);
     g.fillRoundedRectangle (35, 308, 822, 214, 28.0f);
     for (auto& k : keys)
         drawKey (g, k, (shownKeys >> k.semitone) & 1u);
-    g.setColour (juce::Colour (0xff2a1a14));
+    g.setColour (pal.screw);
     for (auto x : { 244.0f, 396.0f, 596.0f, 744.0f })
         g.fillEllipse (x, 404, 4, 4);
 }
@@ -268,6 +282,7 @@ void PanelComponent::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         if (auto i = knobAt (p); i >= 0) showKnobMenu (i);
+        else if (buttonAt (p) < 0 && keyAt (p) < 0) showSkinMenu();
         return;
     }
     dragKnob = knobAt (p);
@@ -287,6 +302,20 @@ void PanelComponent::mouseDown (const juce::MouseEvent& e)
         mouseKeys = 1u << k;
         proc.setKeys (mouseKeys | typingKeys);
     }
+}
+
+void PanelComponent::showSkinMenu()
+{
+    // right-click the body: M-VAVE's stock finishes
+    juce::PopupMenu m;
+    m.addSectionHeader ("SKIN");
+    for (int i = 0; i < (int) stockSkins().size(); ++i)
+        m.addItem (i + 1, juce::String (stockSkins()[(size_t) i].name).toUpperCase(), true, proc.getSkin() == i);
+    juce::Component::SafePointer<PanelComponent> self (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [self] (int r)
+    {
+        if (self != nullptr && r > 0) { self->proc.setSkin (r - 1); self->repaint(); }
+    });
 }
 
 void PanelComponent::mouseDrag (const juce::MouseEvent& e)

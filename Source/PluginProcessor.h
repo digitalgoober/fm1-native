@@ -84,6 +84,9 @@ public:
     juce::SharedResourcePointer<BeatStepPro> beatstep;
     int getSide() const { return side.load(); }
     void setSide (int s) { side.store (juce::jlimit (0, 1, s)); }
+    // the panel's skin (Skins.h): one of M-VAVE's stock finishes, kept with this FM-1's state
+    int getSkin() const { return skin.load(); }
+    void setSkin (int s) { skin.store (s); }
     void companionMidi (uint8_t s, uint8_t a, uint8_t b);   // from the companion's MIDI thread
     void companionKnob (int target, uint8_t value);
     void companionTurn (int target, int delta);              // a relative knob
@@ -125,6 +128,7 @@ private:
 
     // from the BeatStep Pro (one writer: its MIDI thread); status 0 = a knob: data1 target, data2 value
     std::atomic<int> side { 0 };
+    std::atomic<int> skin { 2 };   // orange, the look this app has always had
     std::atomic<uint32_t> bspKeys { 0 };
     juce::AbstractFifo companionFifo { 1024 };
     std::array<std::array<uint8_t, 3>, 1024> companionQueue {};

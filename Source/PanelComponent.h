@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
+#include "Skins.h"
 
 // The FM-1, drawn to the proportions of the real one (892 x 540 here), in orange, with the firmware's
 // 240 x 240 screen shown pixel for pixel. Click and hold its buttons and keys; drag its knobs.
@@ -39,6 +40,14 @@ private:
     int learnShown = -1;
 
     FM1Processor& proc;
+    struct Palette
+    {
+        juce::Colour body1, body2, tray, bed, key1, key2, keyShadow, slit, keyOn1, keyOn2, slitOn;
+        juce::Colour face, faceShadow, faceLit, faceInk, keyInk, bodyInk, screw, accent, bezel { 0xff0b0b0c };
+        void set (const Skin&);
+    } pal;
+    int skinShown = -1;
+    void showSkinMenu();
     juce::Image screen { juce::Image::RGB, fwScreenSize, fwScreenSize, true };
     std::vector<uint16_t> pixels;
     uint32_t serial = 0xFFFFFFFFu;

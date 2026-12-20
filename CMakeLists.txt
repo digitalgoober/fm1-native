@@ -41,7 +41,11 @@ target_sources(FM1Native PRIVATE
     Source/HubComponent.cpp
     Source/Controller.cpp
     Source/Companion.cpp
-    Source/App.cpp)
+    Source/App.cpp
+    Source/FourTrack.cpp
+    Source/TapePanel.cpp
+    Source/FxChain.cpp
+    Source/FxPanel.cpp)
 
 target_compile_definitions(FM1Native PUBLIC
     JUCE_WEB_BROWSER=0
@@ -54,7 +58,7 @@ target_compile_definitions(FM1Native PUBLIC
 target_include_directories(FM1Native PRIVATE porter-src)
 
 target_link_libraries(FM1Native
-    PRIVATE juce::juce_audio_utils juce::juce_cryptography
+    PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 if(UNIX AND NOT APPLE)
