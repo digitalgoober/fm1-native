@@ -85,13 +85,14 @@ static int runTest (int argc, char** argv)
         bsp.feed (juce::MidiMessage::controllerEvent (1, 72, 127));     // knob 16: B's MASTER
         run();
         check (pb->params.getRawParameterValue ("master")->load() > 0.99f, "BeatStep Pro knob 16 sets B's MASTER");
-        bsp.feed (juce::MidiMessage::noteOn (10, 37, (juce::uint8) 100));   // a top-row pad
-        bsp.feed (juce::MidiMessage::noteOn (10, 45, (juce::uint8) 100));   // a bottom-row pad
+        bsp.feed (juce::MidiMessage::noteOn (10, 37, (juce::uint8) 100));   // bottom row, pad 2: D4
+        bsp.feed (juce::MidiMessage::noteOn (10, 45, (juce::uint8) 100));   // top row, pad 2: D#4
         {
             juce::uint32 la = 0, lb = 0;
             juce::MidiBuffer m1, m2; p->processBlock (buf, m1); pb->processBlock (buf, m2);
             juce::ignoreUnused (la, lb);
-            check (((p->getKeysHeld() >> 9) & 1u) && ((pb->getKeysHeld() >> 9) & 1u), "BeatStep Pro pads press keys: top row A's, bottom row B's");
+            check (((p->getKeysHeld() >> 9) & 1u) && ((p->getKeysHeld() >> 10) & 1u) && (pb->getKeysHeld() & (3u << 9)) == 0,
+                   "BeatStep Pro pads are a keyboard on FM-1 A: bottom row naturals, top row sharps");
         }
         bsp.feed (juce::MidiMessage::noteOff (10, 37));
         bsp.feed (juce::MidiMessage::noteOff (10, 45));

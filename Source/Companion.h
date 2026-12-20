@@ -10,8 +10,9 @@ class FM1Processor;
 //   Sequencer 1 (MIDI channel 1) plays FM-1 A, sequencer 2 (channel 2) plays FM-1 B, on their keys.
 //   In Control mode the top row of knobs (1-8) is FM-1 A's, the bottom row (9-16) FM-1 B's:
 //     1-4 = KNOB1-4, 5 = SELECT, 6 = ALGORITHM, 7 = PRESETS, 8 = MASTER.
-//   Its pads (and drum sequencer) on any other channel press FM-1 keys: the top row (notes 36-43)
-//   A's, the bottom row (44-51) B's, C D E F G A B C from C4.
+//   Its pads (and drum sequencer) on any other channel are a keyboard on one FM-1's keys (A until
+//   another instance takes them): the bottom row (notes 36-43) C D E F G A B C from C4, the top row
+//   (44-51) the sharps.
 //   Its clock, PLAY and STOP drive both FM-1s whenever the host's transport isn't running.
 // Each instance is FM-1 A or FM-1 B (its "side"); a new instance takes whichever side is free.
 class BeatStepPro : private juce::MidiInputCallback, private juce::Timer
@@ -40,8 +41,11 @@ public:
     // its clock: the tempo it sends (0: no clock lately) and whether its transport runs
     double getBpm() const;
     bool isRunning() const { return running.load(); }
-    // the pads press the FM-1's own keys (every firmware plays those): a row of 8 is C D E F G A B C from C4
-    static constexpr int padKeys[8] = { 7, 9, 11, 12, 14, 16, 18, 19 };
+    // the pads are a little keyboard on the FM-1's own keys (every firmware plays those): the bottom
+    // row C D E F G A B C from C4, the top row the sharps above them (-1: no key, between E-F and B-C)
+    static constexpr int padKeys[16] = { 7, 9, 11, 12, 14, 16, 18, 19,  8, 10, -1, 13, 15, 17, -1, 20 };
+    int getPadSide() const { return padSide.load(); }
+    void setPadSide (int s) { padSide.store (s); }
     // what knob 1-8 of a row does (FwEncoder roles, 7 = MASTER)
     static constexpr int knobTargets[8] = { 3, 4, 5, 6, 0, 1, 2, 7 };
     static constexpr int seqChannel[2] = { 1, 2 };
@@ -64,6 +68,7 @@ private:
     std::atomic<uint32_t> lastMessage { 0 };
     std::atomic<double> bpm { 0.0 }, lastTick { 0.0 };
     std::atomic<bool> running { false };
+    std::atomic<int> padSide { 0 };   // which FM-1 the pads play
     double tickStart = 0.0;
     int ticks = 0;
     juce::CriticalSection lock;

@@ -131,11 +131,12 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
     const int kind = s & 0xF0;
     if (kind == 0x90 || kind == 0x80)
     {
-        const int pad = a < 36 ? (int) a % 16 : (a - 36) % 16;    // 0-7 top row, 8-15 bottom row
+        const int pad = a < 36 ? (int) a % 16 : (a - 36) % 16;    // 0-7 bottom row, 8-15 top row
         const bool down = kind == 0x90 && b > 0;
-        for (auto* p : procs)
-            if (p->getSide() == pad / 8)
-                p->companionKey (padKeys[pad % 8], down);
+        if (padKeys[pad] >= 0)
+            for (auto* p : procs)
+                if (p->getSide() == padSide.load())
+                    p->companionKey (padKeys[pad], down);
     }
 }
 

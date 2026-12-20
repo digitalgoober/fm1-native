@@ -220,6 +220,7 @@ void FM1Editor::showSideMenu()
     m.addSectionHeader ("BeatStep Pro companion");
     m.addItem (1, "This is FM-1 A (sequencer 1, top row of knobs)", true, proc.getSide() == 0);
     m.addItem (2, "This is FM-1 B (sequencer 2, bottom row of knobs)", true, proc.getSide() == 1);
+    m.addItem (5, "Its pads play this FM-1 (bottom row C to C, top row the sharps)", true, bsp.getPadSide() == proc.getSide());
     m.addSeparator();
     m.addItem (3, bsp.getTeachStep() >= 0 ? "Stop teaching" : "Teach its knobs: turn knobs 1 to 16 in order (once)");
     m.addItem (4, "Its knobs: Arturia's factory CCs");
@@ -229,6 +230,7 @@ void FM1Editor::showSideMenu()
         if (r == 1 || r == 2) proc.setSide (r - 1);
         else if (r == 3) { if (b.getTeachStep() >= 0) b.cancelTeach(); else b.teach(); }
         else if (r == 4) b.resetKnobs();
+        else if (r == 5) b.setPadSide (proc.getSide());
         content.repaint();
     });
 }
