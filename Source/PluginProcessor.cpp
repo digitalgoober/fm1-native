@@ -286,7 +286,7 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     // the editor's buttons, keys and knobs
     if (auto b = uiButtons.load() | controller->buttons.load(); b != sentButtons) { api.buttons (b); sentButtons = b; }
-    if (auto k = uiKeys.load() | controller->keys.load(); k != sentKeys) { api.keys (k); sentKeys = k; }
+    if (auto k = uiKeys.load() | controller->keys.load() | bspKeys.load(); k != sentKeys) { api.keys (k); sentKeys = k; }
     {
         const auto scope = fifo.read (fifo.getNumReady());
         for (int i = 0; i < scope.blockSize1; ++i) { auto c = cmds[(size_t) (scope.startIndex1 + i)]; api.enc (c.role, c.steps); }

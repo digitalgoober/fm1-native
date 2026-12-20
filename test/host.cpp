@@ -90,8 +90,8 @@ static int runTest (int argc, char** argv)
         {
             juce::uint32 la = 0, lb = 0;
             juce::MidiBuffer m1, m2; p->processBlock (buf, m1); pb->processBlock (buf, m2);
-            la = p->getLastMidi(); lb = pb->getLastMidi();
-            check (((la >> 8) & 127) == 37 && ((lb >> 8) & 127) == 45, "BeatStep Pro pads: top row plays A, bottom row plays B");
+            juce::ignoreUnused (la, lb);
+            check (((p->getKeysHeld() >> 9) & 1u) && ((pb->getKeysHeld() >> 9) & 1u), "BeatStep Pro pads press keys: top row A's, bottom row B's");
         }
         bsp.feed (juce::MidiMessage::noteOff (10, 37));
         bsp.feed (juce::MidiMessage::noteOff (10, 45));

@@ -324,7 +324,12 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     g.setColour (Theme::grey);
     g.drawText ("SYNC", sa.removeFromLeft (40), juce::Justification::centredLeft);
     g.setColour (sync ? Theme::ink : Theme::grey);
-    g.drawText (sync ? juce::String (p.getHostBpm(), 2) + (p.isHostPlaying() ? " >" : "") : juce::String ("OFF"), sa, juce::Justification::centredLeft);
+    // the host's tempo, else the BeatStep Pro's while it sends clock
+    juce::String tempo = juce::String (p.getHostBpm(), 2) + (p.isHostPlaying() ? " >" : "");
+    if (! p.isHostPlaying())
+        if (const double b = p.beatstep->getBpm(); b > 0.0)
+            tempo = juce::String (b, 1) + (p.beatstep->isRunning() ? " > BSP" : " BSP");
+    g.drawText (sync ? tempo : juce::String ("OFF"), sa, juce::Justification::centredLeft);
 
     auto sc = ed.scaleArea();
     g.setColour (Theme::ink);

@@ -56,7 +56,7 @@ public:
     // to the editor
     bool copyScreen (uint16_t* dst, uint32_t& serial) const;   // true when there is a newer screen than serial
     uint32_t getLit() const          { return lit.load(); }
-    uint32_t getKeysHeld() const     { return uiKeys.load() | midiKeys.load() | controller->keys.load(); }
+    uint32_t getKeysHeld() const     { return uiKeys.load() | midiKeys.load() | controller->keys.load() | bspKeys.load(); }
     float getPeak()                  { return peak.exchange (0.0f); }
     double getHostBpm() const        { return hostBpm.load(); }
     bool isHostPlaying() const       { return hostPlaying.load(); }
@@ -87,6 +87,10 @@ public:
     void companionMidi (uint8_t s, uint8_t a, uint8_t b);   // from the companion's MIDI thread
     void companionKnob (int target, uint8_t value);
     void companionTurn (int target, int delta);              // a relative knob
+    void companionKey (int key, bool down)                   // a pad: one of the FM-1's keys
+    {
+        if (down) bspKeys.fetch_or (1u << key); else bspKeys.fetch_and (~(1u << key));
+    }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout();
@@ -121,6 +125,7 @@ private:
 
     // from the BeatStep Pro (one writer: its MIDI thread); status 0 = a knob: data1 target, data2 value
     std::atomic<int> side { 0 };
+    std::atomic<uint32_t> bspKeys { 0 };
     juce::AbstractFifo companionFifo { 1024 };
     std::array<std::array<uint8_t, 3>, 1024> companionQueue {};
     int lastKnobValue[numCcTargets] { -1, -1, -1, -1, -1, -1, -1, -1 };

@@ -68,6 +68,15 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
     // clock and transport: both FM-1s
     if (s == 0xF8 || s == 0xFA || s == 0xFB || s == 0xFC)
     {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (s == 0xF8)
+        {
+            // the tempo over the last 24 ticks (a beat)
+            if (ticks == 0 || now - lastTick.load() > 1000.0) { tickStart = now; ticks = 0; }
+            if (++ticks > 24) { bpm.store (60000.0 / (now - tickStart) * (ticks - 1) / 24.0); tickStart = now; ticks = 1; }
+            lastTick.store (now);
+        }
+        else running.store (s != 0xFC);
         for (auto* p : procs) p->companionMidi (s, 0, 0);
         return;
     }
@@ -99,21 +108,34 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
     for (int side = 0; side < 2; ++side)
         if (ch == seqChannel[side])
         {
+            // its notes press the FM-1's keys (every firmware plays those, not every one reads MIDI),
+            // an octave up or down into F3-G5 when outside; anything else goes on as MIDI
+            const int kind = s & 0xF0;
             for (auto* p : procs)
                 if (p->getSide() == side)
-                    p->companionMidi (s, a, b);
+                {
+                    if (kind == 0x90 || kind == 0x80)
+                    {
+                        int k = (int) a - 53;
+                        while (k < 0) k += 12;
+                        while (k > 26) k -= 12;
+                        p->companionKey (k, kind == 0x90 && b > 0);
+                    }
+                    else p->companionMidi (s, a, b);
+                }
             return;
         }
 
     // the pads (and the drum sequencer that plays them), on any other channel: notes 36-43, the top
     // row in Arturia's map, play FM-1 A, notes 44-51, the bottom row, FM-1 B (each 8 notes up, in turn)
     const int kind = s & 0xF0;
-    if (kind == 0x90 || kind == 0x80 || kind == 0xA0)
+    if (kind == 0x90 || kind == 0x80)
     {
-        const int side = a < 36 ? 0 : ((a - 36) / 8) & 1;
+        const int pad = a < 36 ? (int) a % 16 : (a - 36) % 16;    // 0-7 top row, 8-15 bottom row
+        const bool down = kind == 0x90 && b > 0;
         for (auto* p : procs)
-            if (p->getSide() == side)
-                p->companionMidi (s, a, b);
+            if (p->getSide() == pad / 8)
+                p->companionKey (padKeys[pad % 8], down);
     }
 }
 
@@ -156,7 +178,8 @@ void BeatStepPro::resetKnobs()
 {
     teachStep.store (-1);
     for (int k = 0; k < 16; ++k) { knobCc[(size_t) k].store (factoryCcs[k]); knobMode[(size_t) k].store (absolute); }
-    Paths::root().getChildFile ("beatstep.json").deleteFile();
+    // (after any save still on its way)
+    juce::MessageManager::callAsync ([] { Paths::root().getChildFile ("beatstep.json").deleteFile(); });
 }
 
 void BeatStepPro::loadKnobs()
@@ -178,4 +201,9 @@ void BeatStepPro::saveKnobs()
     o->setProperty ("modes", modes);
     juce::var v (o);
     juce::MessageManager::callAsync ([v] { Paths::root().getChildFile ("beatstep.json").replaceWithText (juce::JSON::toString (v)); });
+}
+
+double BeatStepPro::getBpm() const
+{
+    return juce::Time::getMillisecondCounterHiRes() - lastTick.load() < 1000.0 ? bpm.load() : 0.0;
 }
