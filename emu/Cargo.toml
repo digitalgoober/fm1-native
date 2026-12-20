@@ -1,0 +1,19 @@
+[package]
+name = "fm1emu"
+description = "FM-1 Native's emulator engine: fm1-emu's emulated FM-1 behind fm1-native's fw.h interface"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Joakim Eriksson's FM-1 emulator (MIT): the chip, its peripherals and the JIT
+fm1-soc = { git = "https://github.com/joakimeriksson/fm1-emu.git", rev = "05c3ba2389966c64c2103e7dcae3740dcaf458d6" }
+fm1-core = { git = "https://github.com/joakimeriksson/fm1-emu.git", rev = "05c3ba2389966c64c2103e7dcae3740dcaf458d6" }
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "unwind"

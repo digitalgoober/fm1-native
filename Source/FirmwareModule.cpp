@@ -3,16 +3,45 @@
  #include <sys/xattr.h>
 #endif
 
-std::unique_ptr<FirmwareModule> FirmwareModule::load (const juce::File& library, const juce::String& id, juce::String& error)
+juce::File FirmwareModule::emulatorEngine()
 {
-    if (! library.existsAsFile())
+   #if JUCE_MAC
+    const char* name = "libfm1emu.dylib";
+   #elif JUCE_WINDOWS
+    const char* name = "fm1emu.dll";
+   #else
+    const char* name = "libfm1emu.so";
+   #endif
+    if (auto custom = juce::SystemStats::getEnvironmentVariable ("FM1_EMU_LIB", {}); custom.isNotEmpty())
+        return juce::File (custom);
+    // this binary: .../Contents/MacOS/FM-1 Native in a bundle (the engine is in Contents/Resources)
+    auto self = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    for (juce::File f : { self.getParentDirectory().getSiblingFile ("Resources").getChildFile (name),
+                    self.getSiblingFile (name),
+                    self.getParentDirectory().getSiblingFile (name) })
+        if (f.existsAsFile())
+            return f;
+    return self.getParentDirectory().getSiblingFile ("Resources").getChildFile (name);
+}
+
+std::unique_ptr<FirmwareModule> FirmwareModule::load (const juce::File& file, const juce::String& id, juce::String& error)
+{
+    if (! file.existsAsFile())
     {
-        error = "The firmware file is missing: " + library.getFullPathName();
+        error = "The firmware file is missing: " + file.getFullPathName();
         return {};
     }
 
     std::unique_ptr<FirmwareModule> m (new FirmwareModule());
     m->id = id;
+    // an FM-1 package runs on the emulator engine, which is a library of the same interface
+    m->emulated = file.hasFileExtension (".fwsc");
+    const auto library = m->emulated ? emulatorEngine() : file;
+    if (m->emulated && ! library.existsAsFile())
+    {
+        error = "The FM-1 emulator is missing from this install (" + library.getFullPathName() + "). Reinstall FM-1 Native.";
+        return {};
+    }
 
     auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("FM-1 Native");
     dir.createDirectory();
@@ -50,6 +79,20 @@ std::unique_ptr<FirmwareModule> FirmwareModule::load (const juce::File& library,
     {
         error = "This file is not an FM-1 Native firmware (it lacks the fw_* functions).";
         return {};
+    }
+
+    if (m->emulated)
+    {
+        int (*emuLoad) (const uint8_t*, size_t) = nullptr;
+        get (emuLoad, "fw_emu_load");
+        get (m->api.emuError, "fw_emu_error");
+        juce::MemoryBlock pkg;
+        if (emuLoad == nullptr || ! file.loadFileAsData (pkg) || emuLoad (static_cast<const uint8_t*> (pkg.getData()), pkg.getSize()) != 0)
+        {
+            error = "The emulator could not read this firmware package"
+                  + (m->api.emuError != nullptr ? juce::String (" (") + juce::String::fromUTF8 (m->api.emuError()) + ")." : juce::String ("."));
+            return {};
+        }
     }
 
     m->rate = m->api.rate();

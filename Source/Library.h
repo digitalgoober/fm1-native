@@ -12,6 +12,7 @@ namespace Paths
     juce::File firmwares();     // installed firmware libraries, <id>.<ext> + <id>.json
     juce::File saves();         // each firmware's own saves, <id>.bin
     juce::String libraryExtension();
+    inline juce::String packageExtension() { return ".fwsc"; }   // an FM-1 update package, run on the emulator
     juce::String platformTag(); // macos-arm64, macos-x64, windows-x64, linux-x64
     juce::String portsBaseUrl();
 }
@@ -19,20 +20,24 @@ namespace Paths
 struct HubFirmware
 {
     juce::String id, name, author, kind, what, version, date, repo;
+    juce::String pkg, pkgSha256;      // its FM-1 update package on the Hub (relative URL), for the emulator
+    juce::int64 pkgSize = 0;
     int stars = 0;
     bool ambient = false, generative = false;
 };
 
 struct PortBuild
 {
-    juce::String file, sha256, commit, built;
+    juce::String file, sha256, commit, built;   // file: relative to the builds' base URL, or a whole URL
     juce::int64 size = 0;
+    bool emulated = false;                      // an FM-1 package for the emulator, not a native build
 };
 
 struct InstalledFirmware
 {
     juce::String id, name, author, kind, version, commit;
     juce::File library;
+    bool emulated = false;    // a package (.fwsc) that runs on the emulator
 };
 
 class Library : public juce::ChangeBroadcaster
@@ -55,7 +60,10 @@ public:
     juce::Time getHubSynced() const { return hubSynced; }
     void refreshHub();
     const juce::Array<HubFirmware>& getCatalogue() const { return catalogue; }
-    const PortBuild* findBuild (const juce::String& id) const;
+    const PortBuild* findBuild (const juce::String& id) const;    // a native build
+    PortBuild findPackage (const juce::String& id) const;         // the Hub's package, for the emulator (file empty: none)
+    bool canGet (const juce::String& id) const { return findBuild (id) != nullptr || findPackage (id).file.isNotEmpty(); }
+    bool runsNatively (const juce::String& id) const { return findBuild (id) != nullptr; }
     const HubFirmware* findHub (const juce::String& id) const;
     bool hasUpdate (const juce::String& id) const;
     int countUpdates() const;
@@ -78,6 +86,7 @@ private:
     juce::Array<InstalledFirmware> installed;
     juce::Array<HubFirmware> catalogue;
     std::map<juce::String, PortBuild> builds;
+    std::map<juce::String, int> hubIndex;     // id -> its place in catalogue
     HubState hubState = HubState::idle;
     juce::String hubError;
     juce::Time hubSynced;

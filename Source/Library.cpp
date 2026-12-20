@@ -104,6 +104,9 @@ struct Library::Fetcher : public juce::Thread
                 h.version = f["version"].toString();
                 h.date = f["date"].toString();
                 h.repo = f["repo"].toString();
+                h.pkg = f["pkg"].toString();
+                h.pkgSha256 = f["sha256"].toString().toLowerCase();
+                h.pkgSize = (juce::int64) f["size"];
                 h.stars = (int) f["stars"];
                 h.ambient = (bool) f["ambient"];
                 h.generative = (bool) f["generative"];
@@ -151,7 +154,7 @@ struct Library::Download : public juce::URL::DownloadTaskListener
     {
         temp = Paths::firmwares().getChildFile (id + ".download");
         temp.deleteFile();
-        task = juce::URL (Paths::portsBaseUrl() + build.file)
+        task = juce::URL (build.file.startsWith ("https://") ? build.file : Paths::portsBaseUrl() + build.file)
                    .downloadToFile (temp, juce::URL::DownloadTaskOptions().withListener (this)
                                                                           .withExtraHeaders ("User-Agent: FM-1-Native/0.1"));
         if (task == nullptr)
@@ -208,11 +211,16 @@ Library::~Library() { fetcher.reset(); queued.clear(); downloads.clear(); }
 void Library::rescanInstalled()
 {
     installed.clear();
-    for (auto& f : Paths::firmwares().findChildFiles (juce::File::findFiles, false, "*" + Paths::libraryExtension()))
+    auto files = Paths::firmwares().findChildFiles (juce::File::findFiles, false, "*" + Paths::libraryExtension());
+    for (auto& f : Paths::firmwares().findChildFiles (juce::File::findFiles, false, "*" + Paths::packageExtension()))
+        if (! f.withFileExtension (Paths::libraryExtension()).existsAsFile())    // a native build wins
+            files.add (f);
+    for (auto& f : files)
     {
         InstalledFirmware i;
         i.id = f.getFileNameWithoutExtension();
         i.library = f;
+        i.emulated = f.hasFileExtension (Paths::packageExtension());
         auto meta = juce::JSON::parse (f.withFileExtension (".json"));
         i.name = meta["name"].toString();
         if (i.name.isEmpty()) i.name = i.id;
@@ -238,7 +246,7 @@ bool Library::installFromFile (const juce::File& lib, juce::String& error)
 {
     auto id = lib.getFileNameWithoutExtension().toLowerCase().retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789-_");
     if (id.isEmpty()) { error = "That file name has no usable firmware id."; return false; }
-    auto dst = Paths::firmwares().getChildFile (id + Paths::libraryExtension());
+    auto dst = Paths::firmwares().getChildFile (id + (lib.hasFileExtension (Paths::packageExtension()) ? Paths::packageExtension() : Paths::libraryExtension()));
     if (! lib.copyFileTo (dst)) { error = "Could not copy the file into " + Paths::firmwares().getFullPathName(); return false; }
     auto* obj = new juce::DynamicObject();
     auto* h = findHub (id);
@@ -255,6 +263,7 @@ bool Library::uninstall (const juce::String& id)
 {
     auto lib = Paths::firmwares().getChildFile (id + Paths::libraryExtension());
     bool ok = lib.deleteFile();
+    ok = lib.withFileExtension (Paths::packageExtension()).deleteFile() || ok;
     lib.withFileExtension (".json").deleteFile();
     rescanInstalled();
     return ok;
@@ -278,6 +287,9 @@ void Library::hubFetched (juce::Array<HubFirmware> cat, std::map<juce::String, P
     hubState = catalogue.isEmpty() ? HubState::failed : HubState::ready;
     hubSynced = juce::Time::getCurrentTime();
     std::sort (catalogue.begin(), catalogue.end(), [] (auto& x, auto& y) { return x.date > y.date; });
+    hubIndex.clear();
+    for (int i = 0; i < catalogue.size(); ++i)
+        hubIndex[catalogue.getReference (i).id] = i;
     sendChangeMessage();
 }
 
@@ -289,17 +301,36 @@ const PortBuild* Library::findBuild (const juce::String& id) const
 
 const HubFirmware* Library::findHub (const juce::String& id) const
 {
-    for (auto& h : catalogue)
-        if (h.id == id)
-            return &h;
-    return nullptr;
+    auto it = hubIndex.find (id);
+    return it == hubIndex.end() || ! juce::isPositiveAndBelow (it->second, catalogue.size()) ? nullptr : &catalogue.getReference (it->second);
 }
 
+PortBuild Library::findPackage (const juce::String& id) const
+{
+    PortBuild b;
+    if (auto* h = findHub (id); h != nullptr && h->pkg.isNotEmpty())
+    {
+        b.file = "https://thefirmwarehub.com/" + h->pkg.trimCharactersAtStart ("/");
+        b.sha256 = h->pkgSha256;
+        b.size = h->pkgSize;
+        b.commit = "pkg:" + h->pkgSha256.substring (0, 16);
+        b.built = h->date;
+        b.emulated = true;
+    }
+    return b;
+}
+
+// An update: a newer native build; a native build for one that runs on the emulator (native first);
+// or, with no native build, a newer package
 bool Library::hasUpdate (const juce::String& id) const
 {
     auto* i = findInstalled (id);
-    auto* b = findBuild (id);
-    return i != nullptr && b != nullptr && i->commit.isNotEmpty() && b->commit.isNotEmpty() && i->commit != b->commit;
+    if (i == nullptr) return false;
+    if (auto* b = findBuild (id))
+        return i->emulated || (i->commit.isNotEmpty() && b->commit.isNotEmpty() && i->commit != b->commit);
+    if (! i->emulated) return false;
+    auto p = findPackage (id);
+    return p.file.isNotEmpty() && i->commit.startsWith ("pkg:") && p.commit != i->commit;
 }
 
 int Library::countUpdates() const
@@ -312,7 +343,7 @@ int Library::countUpdates() const
 
 void Library::download (const juce::String& id)
 {
-    if (findBuild (id) == nullptr || downloads.count (id) || queued.contains (id)) return;
+    if (! canGet (id) || downloads.count (id) || queued.contains (id)) return;
     if (downloads.empty() && queued.isEmpty()) lastDownloadError = {};
     queued.add (id);
     startQueued();
@@ -327,15 +358,17 @@ void Library::startQueued()
         auto id = queued[0];
         queued.remove (0);
         if (auto* b = findBuild (id))
-            downloads[id] = std::make_unique<Download> (*this, id, *b);
+            downloads[id] = std::make_unique<Download> (*this, id, *b);      // native first
+        else if (auto p = findPackage (id); p.file.isNotEmpty())
+            downloads[id] = std::make_unique<Download> (*this, id, p);       // else the emulator
     }
 }
 
 int Library::countDownloadable() const
 {
     int n = 0;
-    for (auto& [id, b] : builds)
-        if (findHub (id) != nullptr && findInstalled (id) == nullptr && ! downloads.count (id) && ! queued.contains (id))
+    for (auto& h : catalogue)
+        if (canGet (h.id) && findInstalled (h.id) == nullptr && ! downloads.count (h.id) && ! queued.contains (h.id))
             ++n;
     return n;
 }
@@ -343,9 +376,9 @@ int Library::countDownloadable() const
 int Library::downloadAll()
 {
     juce::StringArray ids;
-    for (auto& [id, b] : builds)
-        if (findHub (id) != nullptr && findInstalled (id) == nullptr && ! downloads.count (id) && ! queued.contains (id))
-            ids.add (id);
+    for (auto& h : catalogue)
+        if (canGet (h.id) && findInstalled (h.id) == nullptr && ! downloads.count (h.id) && ! queued.contains (h.id))
+            ids.add (h.id);
     for (auto& id : ids)
         download (id);
     return ids.size();
@@ -367,8 +400,10 @@ void Library::downloadFinished (const juce::String& id, bool ok, juce::String er
 
     if (ok)
     {
-        auto dst = Paths::firmwares().getChildFile (id + Paths::libraryExtension());
+        auto dst = Paths::firmwares().getChildFile (id + (d->build.emulated ? Paths::packageExtension() : Paths::libraryExtension()));
         dst.deleteFile();
+        if (! d->build.emulated)    // a native build replaces the emulator's package
+            dst.withFileExtension (Paths::packageExtension()).deleteFile();
         if (d->temp.moveFileTo (dst))
         {
            #if ! JUCE_WINDOWS
@@ -382,6 +417,7 @@ void Library::downloadFinished (const juce::String& id, bool ok, juce::String er
             obj->setProperty ("version", h ? h->version : juce::String());
             obj->setProperty ("commit", d->build.commit);
             obj->setProperty ("sha256", d->build.sha256);
+            obj->setProperty ("engine", d->build.emulated ? "emulator" : "native");
             dst.withFileExtension (".json").replaceWithText (juce::JSON::toString (juce::var (obj)));
         }
         else

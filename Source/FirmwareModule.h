@@ -21,12 +21,16 @@ struct FwApi
     void (*master)(uint32_t) = nullptr;
     void (*midi)(uint8_t, uint8_t, uint8_t) = nullptr;
     uint32_t (*lit)() = nullptr;
+    const char* (*emuError)() = nullptr;    // the emulator engine only: why its firmware stopped ("" = it runs)
 };
 
 class FirmwareModule
 {
 public:
+    // a native build (a shared library), or an FM-1 package (.fwsc) that runs on the emulator engine
     static std::unique_ptr<FirmwareModule> load (const juce::File& library, const juce::String& id, juce::String& error);
+    static juce::File emulatorEngine();     // fm1emu: in the plugin's bundle, else beside its binary
+    bool emulated = false;
     ~FirmwareModule();
 
     FwApi api;

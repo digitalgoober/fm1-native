@@ -4,7 +4,7 @@ name: plugin-macos
 on:
   push:
     branches: [main]
-    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml"]
+    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -14,6 +14,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: FM-1 emulator engine (emu/, Rust)
+        run: |
+          rustup target add aarch64-apple-darwin
+          MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --manifest-path emu/Cargo.toml --target aarch64-apple-darwin
+          nm -gU emu/target/aarch64-apple-darwin/release/libfm1emu.dylib | grep -q _fw_emu_load
       - name: Configure
         run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build
@@ -22,6 +27,9 @@ jobs:
         run: |
           A=build/FM1Native_artefacts/Release
           for b in "$A/VST3/FM-1 Native.vst3" "$A/AU/FM-1 Native.component" "$A/Standalone/FM-1 Native.app"; do
+            mkdir -p "$b/Contents/Resources"
+            cp emu/target/aarch64-apple-darwin/release/libfm1emu.dylib "$b/Contents/Resources/"
+            codesign --force --sign - "$b/Contents/Resources/libfm1emu.dylib"
             codesign --force --deep --sign - "$b"
           done
           mkdir -p "dist/FM-1 Native"

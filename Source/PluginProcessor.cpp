@@ -380,6 +380,7 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         screenFront.store (back);
         screenSerial.fetch_add (1);
         lit.store (api.lit());
+        if (api.emuError != nullptr) emuHalted.store (api.emuError()[0] != 0);
     }
     samplesSinceSaveCheck += n;
     if (samplesSinceSaveCheck >= hostRate)
@@ -444,12 +445,18 @@ bool FM1Processor::loadFirmware (const juce::String& id, const juce::MemoryBlock
     {
         if (save != nullptr && save->getSize() == size)
             img = *save;
-        else if (auto f = Paths::saves().getChildFile (id + ".bin"); f.getSize() == (juce::int64) size)
+        else if (auto f = saveFile (id, m->emulated); f.getSize() == (juce::int64) size)
             f.loadFileAsData (img);
     }
     m->api.savePut (size > 0 && img.getSize() == size ? static_cast<const uint8_t*> (img.getData()) : nullptr);
     m->api.master ((uint32_t) juce::roundToInt (masterParam->load() * 1023.0f));
     m->api.boot();
+    if (m->emulated && m->api.emuError != nullptr && m->api.emuError()[0] != 0)
+    {
+        loadError = inst->name + ": " + juce::String::fromUTF8 (m->api.emuError());
+        return false;
+    }
+    const bool emulated = m->emulated;
 
     {
         const juce::ScopedLock sl (saveLock);
@@ -473,6 +480,8 @@ bool FM1Processor::loadFirmware (const juce::String& id, const juce::MemoryBlock
         for (auto& s : screens) std::fill (s.begin(), s.end(), (uint16_t) 0);
         screenSerial.fetch_add (1);
         lit.store (0);
+        emulatedNow.store (emulated);
+        emuHalted.store (false);
     }
     old.reset();
 
@@ -495,7 +504,12 @@ void FM1Processor::timerCallback()
     }
     auto id = getFirmwareId();
     if (id.isNotEmpty() && copy.getSize() > 0)
-        Paths::saves().getChildFile (id + ".bin").replaceWithData (copy.getData(), copy.getSize());
+        saveFile (id, emulatedNow.load()).replaceWithData (copy.getData(), copy.getSize());
+}
+
+juce::File FM1Processor::saveFile (const juce::String& id, bool emulated) const
+{
+    return Paths::saves().getChildFile (id + (emulated ? ".flash.bin" : ".bin"));
 }
 
 //==============================================================================
@@ -513,7 +527,15 @@ void FM1Processor::getStateInformation (juce::MemoryBlock& dest)
     {
         const juce::ScopedLock sl (saveLock);
         if (saveImage.getSize() > 0)
-            state.setProperty ("save", saveImage.toBase64Encoding(), nullptr);
+        {
+            // compressed: an emulated FM-1's flash is 1 MB, mostly blank
+            juce::MemoryOutputStream z;
+            {
+                juce::GZIPCompressorOutputStream gz (z, 6);
+                gz.write (saveImage.getData(), saveImage.getSize());
+            }
+            state.setProperty ("savez", z.getMemoryBlock().toBase64Encoding(), nullptr);
+        }
     }
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
@@ -528,6 +550,17 @@ void FM1Processor::setStateInformation (const void* data, int size)
     auto id = state.getProperty ("firmware").toString();
     juce::MemoryBlock save;
     save.fromBase64Encoding (state.getProperty ("save").toString());
+    if (state.hasProperty ("savez"))
+    {
+        juce::MemoryBlock z;
+        z.fromBase64Encoding (state.getProperty ("savez").toString());
+        juce::MemoryInputStream zin (z, false);
+        juce::GZIPDecompressorInputStream gz (zin);
+        save.reset();
+        juce::MemoryOutputStream out (save, false);
+        out.writeFromInputStream (gz, -1);
+    }
+    state.removeProperty ("savez", nullptr);
     uiScaleStep.store ((int) state.getProperty ("uiScale", 0));
     if (state.hasProperty ("side")) setSide ((int) state.getProperty ("side"));
     state.removeProperty ("side", nullptr);

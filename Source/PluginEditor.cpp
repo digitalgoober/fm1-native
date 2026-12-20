@@ -101,7 +101,7 @@ void FM1Editor::refreshSidebar()
         items.push_back ({ "LIBRARY", juce::String (lib.getInstalled().size()), false, true });
         auto cur = proc.getFirmwareId();
         for (auto& i : lib.getInstalled())
-            items.push_back ({ i.name, lib.hasUpdate (i.id) ? "UPDATE" : juce::String(), i.id == cur });
+            items.push_back ({ i.name, lib.hasUpdate (i.id) ? (i.emulated && lib.runsNatively (i.id) ? "NATIVE" : "UPDATE") : i.emulated ? "EMU" : juce::String(), i.id == cur });
         side.onClick = [this] (int row)
         {
             auto& inst = proc.library->getInstalled();
@@ -383,7 +383,7 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     auto id = p.getFirmwareId();
     juce::String left = "NO FIRMWARE";
     if (auto* inst = p.library->findInstalled (id))
-        left = (inst->name + (inst->version.isNotEmpty() ? " " + inst->version : juce::String()) + juce::String::fromUTF8 (" · NATIVE")).toUpperCase();
+        left = (inst->name + (inst->version.isNotEmpty() ? " " + inst->version : juce::String()) + juce::String::fromUTF8 (p.isEmulated() ? " · EMULATED" : " · NATIVE")).toUpperCase();
     g.setColour (id.isNotEmpty() ? Theme::orange : Theme::rule);
     g.fillEllipse (20, (float) H - 20, 8, 8);
     g.setColour (Theme::grey);

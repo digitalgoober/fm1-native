@@ -183,6 +183,46 @@ static int runTest (int argc, char** argv)
         png.writeImageToStream (img, os);
         std::printf ("     wrote %s (%dx%d)\n", name, img.getWidth(), img.getHeight());
     }); };
+    // a firmware with no native build runs its FM-1 package on the emulator engine
+    if (auto pkg = juce::File (juce::SystemStats::getEnvironmentVariable ("FM1_TEST_PKG", {})); pkg.existsAsFile())
+    {
+        auto dst = Paths::firmwares().getChildFile ("emutest.fwsc");
+        pkg.copyFileTo (dst);
+        onUi ([&] { p->library->rescanInstalled(); });
+        auto* inst = p->library->findInstalled ("emutest");
+        check (inst != nullptr && inst->emulated, "a package installs as an emulated firmware");
+        bool loaded = false;
+        onUi ([&] { loaded = p->loadFirmware ("emutest"); });
+        check (loaded && p->isEmulated(), "an emulated firmware loads");
+        if (! loaded) std::printf ("     %s\n", p->getLoadError().toRawUTF8());
+        p->params.getParameter ("master")->setValueNotifyingHost (0.8f);
+        double e = 0;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const int blocks = 48000 * 8 / 512;
+        for (int b = 0; b < blocks; ++b)
+        {
+            juce::MidiBuffer m;
+            if (b == 48000 * 3 / 512) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+            if (b == 48000 * 5 / 512) m.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+            p->setKeys (b >= 48000 * 3 / 512 && b < 48000 * 5 / 512 ? 1u << 7 : 0u);
+            p->processBlock (buf, m);
+            if (b > 48000 * 3 / 512) e += buf.getRMSLevel (0, 0, 512);
+        }
+        const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+        std::printf ("     emulated: %.1fx real time, mean rms %.4f, %s\n", 8.0 / secs, e / (blocks - 48000 * 3 / 512), p->getLoadError().toRawUTF8());
+        check (e / (blocks - 48000 * 3 / 512) > 0.002, "the emulated firmware makes sound");
+        check (p->copyScreen (scr, serial), "the emulated firmware draws its screen");
+        shot ("play-emulated.png");
+        juce::MemoryBlock st;
+        p->getStateInformation (st);
+        std::printf ("     state with the emulated flash: %d bytes\n", (int) st.getSize());
+        check (st.getSize() < 400000, "an emulated firmware's flash is kept compressed in the state");
+        onUi ([&] { p->setStateInformation (st.getData(), (int) st.getSize()); });
+        check (p->getFirmwareId() == "emutest" && p->isEmulated(), "state restores the emulated firmware");
+        onUi ([&] { p->loadFirmware ("testfw"); });
+        dst.deleteFile();
+        onUi ([&] { p->library->rescanInstalled(); });
+    }
     shot ("play.png");
     onUi ([&] { p->library->refreshHub(); });
     pump (8000);
@@ -200,7 +240,8 @@ static int runTest (int argc, char** argv)
     // with a builds index in place (the ports-url override), GET ALL installs every available firmware
     int avail = 0, before = 0;
     onUi ([&] { avail = p->library->countDownloadable(); before = p->library->getInstalled().size(); });
-    if (avail > 0)
+    // (only against a local builds index: never a mass download from the real Hub)
+    if (avail > 0 && juce::SystemStats::getEnvironmentVariable ("FM1_TEST_GETALL", {}).isNotEmpty())
     {
         onUi ([&] { p->library->downloadAll(); });
         pump (300);

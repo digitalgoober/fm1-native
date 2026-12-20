@@ -38,7 +38,13 @@ public:
     // firmware
     bool loadFirmware (const juce::String& id, const juce::MemoryBlock* save = nullptr);
     juce::String getFirmwareId() const;
-    juce::String getLoadError() const { return loadError; }
+    juce::String getLoadError() const
+    {
+        if (emuHalted.load() && loadError.isEmpty())
+            return "This firmware stopped on the FM-1 emulator. Some firmwares do things the emulator can't run yet.";
+        return loadError;
+    }
+    bool isEmulated() const { return emulatedNow.load(); }   // the firmware runs on the FM-1 emulator
     uint32_t getFirmwareRate() const { return fwRate.load(); }
 
     // from the editor
@@ -145,6 +151,8 @@ private:
     juce::CriticalSection saveLock;
     juce::MemoryBlock saveImage;
     std::atomic<bool> saveDirty { false };
+    std::atomic<bool> emulatedNow { false }, emuHalted { false };
+    juce::File saveFile (const juce::String& id, bool emulated) const;   // a native build's saves and the emulator's differ
     uint32_t lastSaveWrites = 0;
     double samplesSinceSaveCheck = 0;
 

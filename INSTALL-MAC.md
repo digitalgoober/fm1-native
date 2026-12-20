@@ -27,3 +27,23 @@
   `~/Library/Application Support/FM-1 Native/saves`.
 
 Firmwares live in `~/Library/Application Support/FM-1 Native/firmwares`.
+
+## Native or emulated
+
+Every firmware on the Hub runs. One with its own build for this Mac runs **NATIVE** (lightest on the
+CPU); any other runs its original FM-1 package on the built-in FM-1 emulator (**EMULATED**, based on
+Joakim Eriksson's fm1-emu, MIT). When a native build appears for a firmware you run emulated, the Hub
+offers GET NATIVE and the library marks it NATIVE.
+
+## BeatStep Pro
+
+Plug it in; there's nothing to set up. Sequencer 1 plays FM-1 A, sequencer 2 plays FM-1 B. In Control
+mode the top row of knobs is A's (1-4 = KNOB1-4, 5 = SELECT, 6 = ALGORITHM, 7 = PRESETS, 8 = MASTER)
+and the bottom row is B's. Its clock and PLAY/STOP drive both while Live's transport is stopped. The
+box beside MIDI LEARN says which FM-1 an instance is; click it to swap. Leave the tracks unarmed in
+Live so its notes don't arrive twice.
+
+## Two FM-1s in the app
+
+FM-1 Native.app has ONE / TWO FM-1s at the top, and A, B or A + B side by side. AUDIO SETTINGS picks
+the output.

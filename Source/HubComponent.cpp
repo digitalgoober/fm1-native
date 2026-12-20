@@ -48,7 +48,7 @@ HubComponent::HubComponent (FM1Processor& p) : proc (p)
     updateAll.setToggleState (true, juce::dontSendNotification);
     getAll.setToggleState (true, juce::dontSendNotification);
     getAll.onClick = [this] { proc.library->downloadAll(); };
-    // shows only firmwares with a build for this computer; on by default
+    // shows only firmwares that run here (natively or on the emulator); on by default
     availableOnly.setClickingTogglesState (true);
     availableOnly.setToggleState (true, juce::dontSendNotification);
     availableOnly.onClick = [this] { rebuild(); if (onFiltersChanged) onFiltersChanged(); };
@@ -61,7 +61,7 @@ HubComponent::HubComponent (FM1Processor& p) : proc (p)
     };
     fromFile.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Install an FM-1 Native firmware", juce::File(), "*" + Paths::libraryExtension());
+        chooser = std::make_unique<juce::FileChooser> ("Install an FM-1 Native firmware", juce::File(), "*" + Paths::libraryExtension() + ";*.fwsc");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
         {
             auto f = fc.getResult();
@@ -91,7 +91,7 @@ HubComponent::~HubComponent()
 bool HubComponent::matches (const HubFirmware& f, Filter which) const
 {
     auto& lib = *proc.library;
-    if (availableOnly.getToggleState() && lib.findBuild (f.id) == nullptr && lib.findInstalled (f.id) == nullptr)
+    if (availableOnly.getToggleState() && ! lib.canGet (f.id) && lib.findInstalled (f.id) == nullptr)
         return false;
     switch (which)
     {
@@ -211,6 +211,8 @@ void HubComponent::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
     auto& lib = *proc.library;
     auto* build = lib.findBuild (f.id);
     auto* inst = lib.findInstalled (f.id);
+    const auto pkg = build == nullptr ? lib.findPackage (f.id) : PortBuild();
+    const bool emu = build == nullptr && pkg.file.isNotEmpty();
     const bool current = proc.getFirmwareId() == f.id;
 
     g.fillAll (current ? juce::Colour (0xfffbe3d8) : Theme::paper);
@@ -238,10 +240,12 @@ void HubComponent::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
     g.drawFittedText (f.what, juce::Rectangle<int> (296, 6, w - 400 - 296 - 16, h - 12), juce::Justification::centredLeft, 2, 1.0f);
 
     g.setFont (Theme::mono (10.0f));
-    g.setColour (build ? Theme::orange : Theme::grey);
-    g.drawText (build ? juce::String::fromUTF8 ("● NATIVE") : juce::String::fromUTF8 ("○ NOT YET"), w - 400, 0, 110, h, juce::Justification::centredLeft);
+    // how it runs here: natively (its own build for this computer), else on the FM-1 emulator
+    g.setColour (build ? Theme::orange : emu ? Theme::ink : Theme::grey);
+    g.drawText (build ? juce::String::fromUTF8 ("\xe2\x97\x8f NATIVE") : emu ? juce::String::fromUTF8 ("\xe2\x97\x90 EMULATED") : juce::String::fromUTF8 ("\xe2\x97\x8b NOT YET"),
+                w - 400, 0, 110, h, juce::Justification::centredLeft);
     g.setColour (juce::Colour (0xff555555));
-    g.drawText (build ? build->built : juce::String ("-"), w - 280, 0, 100, h, juce::Justification::centredLeft);
+    g.drawText (build ? build->built : emu ? pkg.built : juce::String ("-"), w - 280, 0, 100, h, juce::Justification::centredLeft);
 
     // the action
     auto a = actionArea (w, h).toFloat();
@@ -257,9 +261,9 @@ void HubComponent::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
         g.drawText (juce::String (juce::roundToInt (prog * 100)) + "%", a, juce::Justification::centred);
         return;
     }
-    if (inst != nullptr && lib.hasUpdate (f.id)) { g.setColour (Theme::ink); g.fillRect (a); g.setColour (juce::Colours::white); label = "UPDATE"; }
+    if (inst != nullptr && lib.hasUpdate (f.id)) { g.setColour (Theme::ink); g.fillRect (a); g.setColour (juce::Colours::white); label = inst->emulated && build != nullptr ? "GET NATIVE" : "UPDATE"; }
     else if (inst != nullptr) { g.setColour (current ? Theme::grey : Theme::ink); g.drawRect (a, 1.5f); label = current ? "PLAYING" : "PLAY"; }
-    else if (build != nullptr) { g.setColour (Theme::orange); g.fillRect (a); g.setColour (juce::Colours::white); label = juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x93 GET")); }
+    else if (build != nullptr || emu) { g.setColour (Theme::orange); g.fillRect (a); g.setColour (juce::Colours::white); label = juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x93 GET")); }
     else { g.setColour (juce::Colour (0xffbbbbbb)); g.drawRect (a, 1.5f); label = "NOT PORTED"; }
     g.setFont (Theme::mono (11.0f));
     g.drawText (label, a, juce::Justification::centred);
@@ -273,5 +277,5 @@ void HubComponent::listBoxItemClicked (int row, const juce::MouseEvent& e)
     auto& lib = *proc.library;
     if (lib.getProgress (f.id) >= 0.0f) return;
     if (lib.findInstalled (f.id) != nullptr && ! lib.hasUpdate (f.id)) { if (onLoad) onLoad (f.id); return; }
-    if (lib.findBuild (f.id) != nullptr) lib.download (f.id);
+    if (lib.canGet (f.id)) lib.download (f.id);
 }
