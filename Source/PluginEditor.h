@@ -10,7 +10,7 @@ class SideList : public juce::Component
 public:
     struct Item { juce::String text, right; bool on = false, header = false, dark = false; };
     std::vector<Item> items;
-    std::function<void (int)> onClick;
+    std::function<void (int)> onClick, onRightClick;
     static constexpr int rowH = 27;
 
     void setItems (std::vector<Item> i) { items = std::move (i); setSize (getWidth(), juce::jmax (1, (int) items.size() * rowH)); repaint(); }

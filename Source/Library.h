@@ -53,6 +53,10 @@ public:
     bool installFromFile (const juce::File& lib, juce::String& error);
     bool uninstall (const juce::String& id);
 
+    // favorites (right-click a firmware): listed first, kept on this computer
+    bool isFavorite (const juce::String& id) const { return favorites.contains (id); }
+    void toggleFavorite (const juce::String& id);
+
     // the Hub
     enum class HubState { idle, loading, ready, failed };
     HubState getHubState() const { return hubState; }
@@ -84,6 +88,8 @@ private:
     void downloadFinished (const juce::String& id, bool ok, juce::String error);
 
     juce::Array<InstalledFirmware> installed;
+    juce::StringArray favorites;
+    void sortInstalled();
     juce::Array<HubFirmware> catalogue;
     std::map<juce::String, PortBuild> builds;
     std::map<juce::String, int> hubIndex;     // id -> its place in catalogue

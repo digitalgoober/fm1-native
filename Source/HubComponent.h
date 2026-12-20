@@ -10,7 +10,7 @@ public:
     explicit HubComponent (FM1Processor&);
     ~HubComponent() override;
 
-    enum class Filter { all, synth, drums, groove, other, installed, updates };
+    enum class Filter { all, synth, drums, groove, other, installed, updates, favorites };
     enum class Sort { newest, stars, name };
     void setFilter (Filter f) { filter = f; rebuild(); }
     void setSort (Sort s) { sort = s; rebuild(); }

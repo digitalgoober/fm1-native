@@ -102,6 +102,7 @@ bool HubComponent::matches (const HubFirmware& f, Filter which) const
         case Filter::other:     return f.kind != "synth" && f.kind != "drums" && f.kind != "groove";
         case Filter::installed: return lib.findInstalled (f.id) != nullptr;
         case Filter::updates:   return lib.hasUpdate (f.id);
+        case Filter::favorites: return lib.isFavorite (f.id);
     }
     return true;
 }
@@ -230,7 +231,7 @@ void HubComponent::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
 
     g.setColour (Theme::ink);
     g.setFont (Theme::sans (14.0f, true));
-    g.drawText (f.name, 72, 7, 210, 18, juce::Justification::centredLeft, true);
+    g.drawText ((lib.isFavorite (f.id) ? juce::String::fromUTF8 ("\xe2\x98\x85 ") : juce::String()) + f.name, 72, 7, 210, 18, juce::Justification::centredLeft, true);
     g.setColour (Theme::grey);
     g.setFont (Theme::mono (10.0f));
     g.drawText (f.author + (f.version.isNotEmpty() ? juce::String::fromUTF8 (" · v") + f.version : juce::String()), 72, 26, 215, 14, juce::Justification::centredLeft, true);
@@ -273,6 +274,17 @@ void HubComponent::listBoxItemClicked (int row, const juce::MouseEvent& e)
 {
     if (! juce::isPositiveAndBelow (row, rows.size())) return;
     auto& f = rows.getReference (row);
+    if (e.mods.isPopupMenu())
+    {
+        const auto id = f.id;
+        juce::PopupMenu m;
+        m.addItem (1, proc.library->isFavorite (id) ? "Remove from favorites" : "Add to favorites");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&list), [this, id] (int r)
+        {
+            if (r == 1) { proc.library->toggleFavorite (id); rebuild(); if (onFiltersChanged) onFiltersChanged(); }
+        });
+        return;
+    }
     if (! actionArea (list.getVisibleRowWidth(), list.getRowHeight()).contains (e.getPosition())) return;
     auto& lib = *proc.library;
     if (lib.getProgress (f.id) >= 0.0f) return;

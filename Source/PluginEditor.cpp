@@ -34,8 +34,9 @@ void SideList::paint (juce::Graphics& g)
 void SideList::mouseUp (const juce::MouseEvent& e)
 {
     auto i = e.y / rowH;
-    if (juce::isPositiveAndBelow (i, (int) items.size()) && ! items[(size_t) i].header && onClick)
-        onClick (i);
+    if (! juce::isPositiveAndBelow (i, (int) items.size()) || items[(size_t) i].header) return;
+    if (e.mods.isPopupMenu()) { if (onRightClick) onRightClick (i); }
+    else if (onClick) onClick (i);
 }
 
 //==============================================================================
@@ -100,13 +101,29 @@ void FM1Editor::refreshSidebar()
     {
         items.push_back ({ "LIBRARY", juce::String (lib.getInstalled().size()), false, true });
         auto cur = proc.getFirmwareId();
+        const auto star = juce::String::fromUTF8 ("\xe2\x98\x85 ");
         for (auto& i : lib.getInstalled())
-            items.push_back ({ i.name, lib.hasUpdate (i.id) ? (i.emulated && lib.runsNatively (i.id) ? "NATIVE" : "UPDATE") : i.emulated ? "EMU" : juce::String(), i.id == cur });
+            items.push_back ({ (lib.isFavorite (i.id) ? star : juce::String()) + i.name,
+                               lib.hasUpdate (i.id) ? (i.emulated && lib.runsNatively (i.id) ? "NATIVE" : "UPDATE") : i.emulated ? "EMU" : juce::String(), i.id == cur });
         side.onClick = [this] (int row)
         {
             auto& inst = proc.library->getInstalled();
             if (juce::isPositiveAndBelow (row - 1, inst.size()))
                 play (inst[row - 1].id);
+        };
+        side.onRightClick = [this] (int row)
+        {
+            auto& inst = proc.library->getInstalled();
+            if (! juce::isPositiveAndBelow (row - 1, inst.size())) return;
+            const auto id = inst[row - 1].id;
+            juce::PopupMenu m;
+            m.addItem (1, proc.library->isFavorite (id) ? "Remove from favorites" : "Add to favorites");
+            m.addItem (2, "Play");
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&side), [this, id] (int r)
+            {
+                if (r == 1) proc.library->toggleFavorite (id);
+                else if (r == 2) play (id);
+            });
         };
         sideView.setBounds (0, 56 + 6, 228, baseH - 56 - 32 - 6 - 60);
     }
@@ -115,7 +132,8 @@ void FM1Editor::refreshSidebar()
         using F = HubComponent::Filter;
         using S = HubComponent::Sort;
         const std::pair<const char*, F> filters[] = { { "all", F::all }, { "synth", F::synth }, { "drums", F::drums }, { "groove", F::groove },
-                                                     { "other", F::other }, { "installed", F::installed }, { "updates", F::updates } };
+                                                     { "other", F::other }, { "installed", F::installed }, { "updates", F::updates },
+                                                     { "favorites", F::favorites } };
         items.push_back ({ "FILTER", {}, false, true });
         for (auto& f : filters)
             items.push_back ({ f.first, juce::String (hub.countFor (f.second)), hub.getFilter() == f.second });
@@ -125,9 +143,9 @@ void FM1Editor::refreshSidebar()
         items.push_back ({ "a-z", {}, hub.getSort() == S::name, false, true });
         side.onClick = [this] (int row)
         {
-            const F fs[] = { F::all, F::synth, F::drums, F::groove, F::other, F::installed, F::updates };
-            if (row >= 1 && row <= 7) hub.setFilter (fs[row - 1]);
-            else if (row >= 9 && row <= 11) hub.setSort (row == 9 ? S::newest : row == 10 ? S::stars : S::name);
+            const F fs[] = { F::all, F::synth, F::drums, F::groove, F::other, F::installed, F::updates, F::favorites };
+            if (row >= 1 && row <= 8) hub.setFilter (fs[row - 1]);
+            else if (row >= 10 && row <= 12) hub.setSort (row == 10 ? S::newest : row == 11 ? S::stars : S::name);
             refreshSidebar();
         };
         sideView.setBounds (0, 56 + 6, 228, baseH - 56 - 32 - 6);

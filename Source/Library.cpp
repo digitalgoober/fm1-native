@@ -205,7 +205,29 @@ struct Library::Download : public juce::URL::DownloadTaskListener
 };
 
 //==============================================================================
-Library::Library()  { rescanInstalled(); }
+Library::Library()
+{
+    favorites.addLines (Paths::root().getChildFile ("favorites.txt").loadFileAsString());
+    favorites.removeEmptyStrings();
+    rescanInstalled();
+}
+
+void Library::toggleFavorite (const juce::String& id)
+{
+    if (favorites.contains (id)) favorites.removeString (id); else favorites.add (id);
+    Paths::root().getChildFile ("favorites.txt").replaceWithText (favorites.joinIntoString ("\n"));
+    sortInstalled();
+    sendChangeMessage();
+}
+
+void Library::sortInstalled()
+{
+    std::sort (installed.begin(), installed.end(), [this] (auto& a, auto& b)
+    {
+        const bool fa = isFavorite (a.id), fb = isFavorite (b.id);
+        return fa != fb ? fa : a.name.compareIgnoreCase (b.name) < 0;
+    });
+}
 Library::~Library() { fetcher.reset(); queued.clear(); downloads.clear(); }
 
 void Library::rescanInstalled()
@@ -230,7 +252,7 @@ void Library::rescanInstalled()
         i.commit = meta["commit"].toString();
         installed.add (i);
     }
-    std::sort (installed.begin(), installed.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
+    sortInstalled();
     sendChangeMessage();
 }
 

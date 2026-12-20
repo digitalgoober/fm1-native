@@ -248,6 +248,12 @@ static int runTest (int argc, char** argv)
         dst.deleteFile();
         onUi ([&] { p->library->rescanInstalled(); });
     }
+    {
+        bool fav = false;
+        onUi ([&] { p->library->toggleFavorite ("testfw"); fav = p->library->isFavorite ("testfw") && p->library->getInstalled().getFirst().id == "testfw"; });
+        check (fav, "a favorite firmware is starred and listed first");
+        onUi ([&] { p->library->toggleFavorite ("testfw"); });
+    }
     shot ("play.png");
     onUi ([&] { p->library->refreshHub(); });
     pump (8000);
