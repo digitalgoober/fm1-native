@@ -19,23 +19,77 @@ juce::PropertiesFile::Options settingsOptions()
     return o;
 }
 
+// Both FM-1s into one stereo output: a processor of its own (with a stereo bus, so the audio player
+// gives it the device's outputs) that runs A and B and adds them up
+class Mixer : public juce::AudioProcessor
+{
+public:
+    Mixer (FM1Processor& a, FM1Processor& b)
+        : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)), fm { &a, &b } {}
+
+    std::atomic<bool> two { true };
+
+    void prepareToPlay (double rate, int block) override
+    {
+        for (auto* p : fm)
+        {
+            p->setPlayConfigDetails (0, 2, rate, block);
+            p->prepareToPlay (rate, block);
+        }
+        scratch.setSize (2, juce::jmax (block, 4096));
+    }
+    void releaseResources() override { for (auto* p : fm) p->releaseResources(); }
+    bool isBusesLayoutSupported (const BusesLayout& l) const override
+    {
+        return l.getMainInputChannelSet().isDisabled() && ! l.getMainOutputChannelSet().isDisabled();
+    }
+    void processBlock (juce::AudioBuffer<float>& out, juce::MidiBuffer&) override
+    {
+        const int n = out.getNumSamples();
+        out.clear();
+        if (scratch.getNumSamples() < n) scratch.setSize (2, n, false, false, true);
+        for (int i = 0; i < (two.load() ? 2 : 1); ++i)
+        {
+            juce::AudioBuffer<float> b (scratch.getArrayOfWritePointers(), 2, n);
+            juce::MidiBuffer none;
+            fm[i]->processBlock (b, none);
+            for (int ch = 0; ch < out.getNumChannels(); ++ch)
+                out.addFrom (ch, 0, b, juce::jmin (ch, 1), 0, n);
+        }
+    }
+
+    const juce::String getName() const override { return "FM-1 Native"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+
+private:
+    FM1Processor* fm[2];
+    juce::AudioBuffer<float> scratch;
+};
+
 class Engine
 {
 public:
     Engine()
     {
-        graph = std::make_unique<juce::AudioProcessorGraph>();
-        out = graph->addNode (std::make_unique<juce::AudioProcessorGraph::AudioGraphIOProcessor> (juce::AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode));
         for (int i = 0; i < 2; ++i)
         {
-            std::unique_ptr<FM1Processor> p (dynamic_cast<FM1Processor*> (createPluginFilter()));
-            p->setSide (i);
-            fm[i] = p.get();
-            node[i] = graph->addNode (std::move (p));
-            for (int ch = 0; ch < 2; ++ch)
-                graph->addConnection ({ { node[i]->nodeID, ch }, { out->nodeID, ch } });
+            own[i].reset (dynamic_cast<FM1Processor*> (createPluginFilter()));
+            own[i]->setSide (i);
+            fm[i] = own[i].get();
         }
-        player.setProcessor (graph.get());
+        mixer = std::make_unique<Mixer> (*fm[0], *fm[1]);
+        player.setProcessor (mixer.get());
     }
 
     ~Engine()
@@ -46,18 +100,20 @@ public:
 
     void start (const juce::XmlElement* saved)
     {
-        devices.initialise (0, 2, saved, true);
+        auto err = devices.initialise (0, 2, saved, true);
+        if (err.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr)
+            devices.initialiseWithDefaultDevices (0, 2);
         devices.addAudioCallback (&player);
     }
 
-    void setTwo (bool on) { node[1]->setBypassed (! on); }
+    void setTwo (bool on) { mixer->two.store (on); }
 
     juce::AudioDeviceManager devices;
     FM1Processor* fm[2] {};
 
 private:
-    std::unique_ptr<juce::AudioProcessorGraph> graph;
-    juce::AudioProcessorGraph::Node::Ptr out, node[2];
+    std::unique_ptr<FM1Processor> own[2];
+    std::unique_ptr<Mixer> mixer;
     juce::AudioProcessorPlayer player;
 };
 

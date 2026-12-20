@@ -55,6 +55,7 @@ private:
     juce::Rectangle<int> channelArea() const    { return { baseW - 460, 14, 72, 28 }; }
     void showControllerMenu();
     void showChannelMenu();
+    void showSideMenu();
     juce::Rectangle<int> scaleArea() const { return { baseW - 252, 14, 46, 28 }; }
     juce::Rectangle<int> hubButton() const { return { 12, baseH - 32 - 44 - 12, 206, 32 }; }
 

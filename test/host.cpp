@@ -85,6 +85,31 @@ static int runTest (int argc, char** argv)
         bsp.feed (juce::MidiMessage::controllerEvent (1, 72, 127));     // knob 16: B's MASTER
         run();
         check (pb->params.getRawParameterValue ("master")->load() > 0.99f, "BeatStep Pro knob 16 sets B's MASTER");
+        bsp.feed (juce::MidiMessage::noteOn (10, 37, (juce::uint8) 100));   // a top-row pad
+        bsp.feed (juce::MidiMessage::noteOn (10, 45, (juce::uint8) 100));   // a bottom-row pad
+        {
+            juce::uint32 la = 0, lb = 0;
+            juce::MidiBuffer m1, m2; p->processBlock (buf, m1); pb->processBlock (buf, m2);
+            la = p->getLastMidi(); lb = pb->getLastMidi();
+            check (((la >> 8) & 127) == 37 && ((lb >> 8) & 127) == 45, "BeatStep Pro pads: top row plays A, bottom row plays B");
+        }
+        bsp.feed (juce::MidiMessage::noteOff (10, 37));
+        bsp.feed (juce::MidiMessage::noteOff (10, 45));
+        run();
+        // taught: knobs that send CC 1..16, relative (centred on 64)
+        bsp.teach();
+        for (int k = 0; k < 16; ++k)
+            for (int v : { 65, 65, 63 })
+                bsp.feed (juce::MidiMessage::controllerEvent (1, k + 1, v));
+        check (bsp.getTeachStep() == -1 && bsp.getKnobCc (0) == 1 && bsp.getKnobCc (15) == 16, "teaching the BeatStep Pro's knobs learns all 16 in order");
+        {
+            run();
+            const int t2 = p->getEncoderTurns (FWE_K2);
+            for (int i = 0; i < 3; ++i) { bsp.feed (juce::MidiMessage::controllerEvent (1, 2, 66)); run(); }   // knob 2, +2 each
+            check (p->getEncoderTurns (FWE_K2) - t2 == 6, "a taught relative knob turns by its steps");
+        }
+        bsp.resetKnobs();
+        check (bsp.getKnobCc (0) == 10, "the BeatStep Pro's knobs go back to the factory CCs");
         pb->setSide (0);
         p->setSide (1);
         bsp.feed (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100));
@@ -195,7 +220,6 @@ static int runTest (int argc, char** argv)
         onUi ([&] { loaded = p->loadFirmware ("emutest"); });
         check (loaded && p->isEmulated(), "an emulated firmware loads");
         if (! loaded) std::printf ("     %s\n", p->getLoadError().toRawUTF8());
-        p->params.getParameter ("master")->setValueNotifyingHost (0.8f);
         double e = 0;
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         const int blocks = 48000 * 8 / 512;

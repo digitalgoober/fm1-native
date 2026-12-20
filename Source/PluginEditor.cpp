@@ -213,6 +213,26 @@ void FM1Editor::showControllerMenu()
     });
 }
 
+void FM1Editor::showSideMenu()
+{
+    auto& bsp = *proc.beatstep;
+    juce::PopupMenu m;
+    m.addSectionHeader ("BeatStep Pro companion");
+    m.addItem (1, "This is FM-1 A (sequencer 1, top row of knobs)", true, proc.getSide() == 0);
+    m.addItem (2, "This is FM-1 B (sequencer 2, bottom row of knobs)", true, proc.getSide() == 1);
+    m.addSeparator();
+    m.addItem (3, bsp.getTeachStep() >= 0 ? "Stop teaching" : "Teach its knobs: turn knobs 1 to 16 in order (once)");
+    m.addItem (4, "Its knobs: Arturia's factory CCs");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&content), [this] (int r)
+    {
+        auto& b = *proc.beatstep;
+        if (r == 1 || r == 2) proc.setSide (r - 1);
+        else if (r == 3) { if (b.getTeachStep() >= 0) b.cancelTeach(); else b.teach(); }
+        else if (r == 4) b.resetKnobs();
+        content.repaint();
+    });
+}
+
 void FM1Editor::showChannelMenu()
 {
     juce::PopupMenu m;
@@ -392,6 +412,17 @@ void FM1Editor::Content::paint (juce::Graphics& g)
                                     : juce::String::fromUTF8 ("KEYS A-; PLAY NOTES · SAVES WITH YOUR SET");
     if (! ed.hubShown && ed.panel.learnMode)
         hint = p.getLearnTarget() >= 0 ? "NOW MOVE A KNOB ON YOUR CONTROLLER" : "CLICK A KNOB ON THE FM-1, THEN MOVE A CONTROLLER KNOB";
+    else if (p.beatstep->isConnected() && p.beatstep->getLastMessage() != 0)
+    {
+        // what the BeatStep Pro sent last: shows at once whether its knobs and pads arrive
+        const auto lm = p.beatstep->getLastMessage();
+        const int st = (int) (lm >> 16), d1 = (int) ((lm >> 8) & 127), d2 = (int) (lm & 127);
+        hint = "BEATSTEP: " + ((st & 0xF0) == 0xB0 ? "CC " + juce::String (d1) + " = " + juce::String (d2)
+                             : (st & 0xF0) == 0x90 ? "NOTE " + juce::String (d1) : (st & 0xF0) == 0x80 ? "NOTE OFF " + juce::String (d1)
+                             : "MIDI " + juce::String::toHexString (st)) + " CH" + juce::String ((st & 15) + 1);
+    }
+    if (const int t = p.beatstep->getTeachStep(); t >= 0)
+        hint = "BEATSTEP: TURN KNOB " + juce::String (t + 1) + " OF 16 (" + (t < 8 ? "TOP" : "BOTTOM") + " ROW, LEFT TO RIGHT)";
     g.drawText (hint, 460, H - 30, 420, 28, juce::Justification::centredLeft);
     // the last MIDI the host sent this instance: shows whether a controller's knobs arrive at all
     if (auto lm = p.getLastMidi())
@@ -423,7 +454,7 @@ void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)
         repaint();
     }
     else if (ed.channelArea().contains (pos)) ed.showChannelMenu();
-    else if (ed.sideArea().contains (pos)) { ed.proc.setSide (1 - ed.proc.getSide()); repaint(); }
+    else if (ed.sideArea().contains (pos)) ed.showSideMenu();
     else if (ed.syncArea().contains (pos))
     {
         auto* s = ed.proc.params.getParameter ("sync");

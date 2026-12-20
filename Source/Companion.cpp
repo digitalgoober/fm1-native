@@ -1,8 +1,10 @@
 #include "Companion.h"
 #include "PluginProcessor.h"
+#include "Library.h"
 
 BeatStepPro::BeatStepPro()
 {
+    loadKnobs();
     timerCallback();
     startTimer (2000);
 }
@@ -71,22 +73,109 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
     }
     if (s >= 0xF0) return;
 
+    lastMessage.store ((uint32_t) s << 16 | (uint32_t) a << 8 | b);
+
     // Control-mode knobs: the top row is A's, the bottom row B's, on whatever channel they send
     if ((s & 0xF0) == 0xB0)
+    {
+        if (teachStep.load() >= 0) { learnKnob (a, b); return; }
         for (int k = 0; k < 16; ++k)
-            if (knobCcs[k] == a)
+            if (knobCc[(size_t) k].load() == a)
             {
+                const int mode = knobMode[(size_t) k].load();
+                const int delta = mode == relative64 ? (int) b - 64 : mode == relativeTwos ? (b < 64 ? (int) b : (int) b - 128) : 0;
                 for (auto* p : procs)
                     if (p->getSide() == k / 8)
-                        p->companionKnob (knobTargets[k % 8], b);
+                    {
+                        if (mode == absolute) p->companionKnob (knobTargets[k % 8], b);
+                        else if (delta != 0) p->companionTurn (knobTargets[k % 8], delta);
+                    }
                 return;
             }
+    }
 
-    // sequencer 1 plays A, sequencer 2 plays B (the drum sequencer is left to the host)
+    // sequencer 1 plays A, sequencer 2 plays B
     const int ch = (s & 0x0F) + 1;
     for (int side = 0; side < 2; ++side)
         if (ch == seqChannel[side])
+        {
             for (auto* p : procs)
                 if (p->getSide() == side)
                     p->companionMidi (s, a, b);
+            return;
+        }
+
+    // the pads (and the drum sequencer that plays them), on any other channel: notes 36-43, the top
+    // row in Arturia's map, play FM-1 A, notes 44-51, the bottom row, FM-1 B (each 8 notes up, in turn)
+    const int kind = s & 0xF0;
+    if (kind == 0x90 || kind == 0x80 || kind == 0xA0)
+    {
+        const int side = a < 36 ? 0 : ((a - 36) / 8) & 1;
+        for (auto* p : procs)
+            if (p->getSide() == side)
+                p->companionMidi (s, a, b);
+    }
+}
+
+//==============================================================================
+// Teaching: knob 1's CC is the first CC that arrives, knob 2's the next different one, and so on; how
+// it sends (absolute or relative) is told by its first few values
+void BeatStepPro::teach()
+{
+    teachCc = -1;
+    teachCount = 0;
+    teachStep.store (0);
+}
+
+void BeatStepPro::learnKnob (uint8_t cc, uint8_t value)
+{
+    const int step = teachStep.load();
+    if (step < 0) return;
+    if ((int) cc != teachCc)
+    {
+        // the knob before this one is done
+        for (int k = 0; k < step; ++k)
+            if (knobCc[(size_t) k].load() == cc) return;    // one already taught: ignore it
+        if (teachCc >= 0) { teachStep.store (step + 1); if (step + 1 >= 16) { teachStep.store (-1); saveKnobs(); return; } }
+        teachCc = cc;
+        teachCount = 0;
+        knobCc[(size_t) teachStep.load()].store (cc);
+    }
+    if (teachCount < 8) teachValues[teachCount++] = value;
+    bool near64 = true, small = true;
+    for (int i = 0; i < teachCount; ++i)
+    {
+        near64 = near64 && teachValues[i] >= 56 && teachValues[i] <= 72 && teachValues[i] != 64;
+        small = small && (teachValues[i] <= 15 || teachValues[i] >= 113) && teachValues[i] != 0;
+    }
+    knobMode[(size_t) teachStep.load()].store (teachCount >= 3 && near64 ? relative64 : teachCount >= 3 && small ? relativeTwos : absolute);
+    if (teachStep.load() == 15 && teachCount >= 3) { teachStep.store (-1); saveKnobs(); }
+}
+
+void BeatStepPro::resetKnobs()
+{
+    teachStep.store (-1);
+    for (int k = 0; k < 16; ++k) { knobCc[(size_t) k].store (factoryCcs[k]); knobMode[(size_t) k].store (absolute); }
+    Paths::root().getChildFile ("beatstep.json").deleteFile();
+}
+
+void BeatStepPro::loadKnobs()
+{
+    for (int k = 0; k < 16; ++k) { knobCc[(size_t) k].store (factoryCcs[k]); knobMode[(size_t) k].store (absolute); }
+    auto v = juce::JSON::parse (Paths::root().getChildFile ("beatstep.json"));
+    if (auto* ccs = v["knobs"].getArray(); ccs != nullptr && ccs->size() == 16)
+        for (int k = 0; k < 16; ++k) knobCc[(size_t) k].store ((int) (*ccs)[k]);
+    if (auto* modes = v["modes"].getArray(); modes != nullptr && modes->size() == 16)
+        for (int k = 0; k < 16; ++k) knobMode[(size_t) k].store ((int) (*modes)[k]);
+}
+
+void BeatStepPro::saveKnobs()
+{
+    juce::Array<juce::var> ccs, modes;
+    for (int k = 0; k < 16; ++k) { ccs.add (knobCc[(size_t) k].load()); modes.add (knobMode[(size_t) k].load()); }
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("knobs", ccs);
+    o->setProperty ("modes", modes);
+    juce::var v (o);
+    juce::MessageManager::callAsync ([v] { Paths::root().getChildFile ("beatstep.json").replaceWithText (juce::JSON::toString (v)); });
 }

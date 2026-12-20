@@ -175,6 +175,9 @@ pub extern "C" fn fw_boot() {
                 s.flash_sum = sum(&m.soc.flash.mem);
                 s.m = Some(m);
                 s.halted = false;
+                // MASTER as the plugin set it before the boot (else the pot reads 0: silence)
+                let pot = if s.pot == u16::MAX { 800 } else { s.pot };
+                s.apply(Action::Adc { ch: 4, value: pot });
             }
             Err(e) => { s.error = format!("the firmware did not start: {e}").into_bytes(); s.halted = true; }
         }
@@ -261,8 +264,9 @@ pub extern "C" fn fw_enc(role: i32, steps: i32) {
 #[no_mangle]
 pub extern "C" fn fw_master(v: u32) {
     with(|s| {
+        // (before the boot it is kept, and set once the machine runs)
         let v = v.min(1023) as u16;
-        if v != s.pot { s.pot = v; s.apply(Action::Adc { ch: 4, value: v }); }
+        if v != s.pot || s.m.is_none() { s.pot = v; s.apply(Action::Adc { ch: 4, value: v }); }
     }, ());
 }
 

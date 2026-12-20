@@ -167,6 +167,11 @@ void FM1Processor::companionKnob (int target, uint8_t value)
     companionMidi (0, (uint8_t) target, value);
 }
 
+void FM1Processor::companionTurn (int target, int delta)
+{
+    companionMidi (1, (uint8_t) target, (uint8_t) juce::jlimit (0, 127, delta + 64));
+}
+
 void FM1Processor::turnEncoder (int role, int steps)
 {
     if (role < 0 || role >= FWE_N || steps == 0) return;
@@ -322,7 +327,7 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     for (int i = 0; i < nb; ++i)
     {
         auto& e = bsp[(size_t) i];
-        if (e[0] == 0) add (0, 0, e[1], e[2]);                       // a knob
+        if (e[0] == 0 || e[0] == 1) add (0, e[0], e[1], e[2]);      // a knob (absolute, relative)
         else if (e[0] >= 0xF8 && ! hostClock) add (0, e[0], 0, 0);   // its clock, when the host's isn't running
     }
     if (sync && playing && bpm > 0.0)
@@ -362,6 +367,18 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         if (evs[(size_t) i].pos > cur) { renderSpan (cur, evs[(size_t) i].pos); cur = evs[(size_t) i].pos; }
         auto& ev = evs[(size_t) i];
         if (ev.s == 0) { applyKnob (api, ev.a, ev.b); continue; }
+        if (ev.s == 1)
+        {
+            const int t = ev.a, d = (int) ev.b - 64;
+            if (t == ccMaster)
+            {
+                const float v = juce::jlimit (0.0f, 1.0f, masterParam->load() + d / 127.0f);
+                masterParam->store (v);
+                if (auto* p = params.getParameter ("master")) p->setValueNotifyingHost (v);
+            }
+            else if (juce::isPositiveAndBelow (t, (int) FWE_N)) { api.enc (t, d); encTurns[(size_t) t] += d; }
+            continue;
+        }
         if (! handleCc (api, ev.s, ev.a, ev.b))
             api.midi (ev.s, ev.a, ev.b);
     }

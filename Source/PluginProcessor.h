@@ -86,6 +86,7 @@ public:
     void setSide (int s) { side.store (juce::jlimit (0, 1, s)); }
     void companionMidi (uint8_t s, uint8_t a, uint8_t b);   // from the companion's MIDI thread
     void companionKnob (int target, uint8_t value);
+    void companionTurn (int target, int delta);              // a relative knob
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout();

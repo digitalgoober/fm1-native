@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <atomic>
+#include <array>
 
 class FM1Processor;
 
@@ -9,6 +10,8 @@ class FM1Processor;
 //   Sequencer 1 (MIDI channel 1) plays FM-1 A, sequencer 2 (channel 2) plays FM-1 B.
 //   In Control mode the top row of knobs (1-8) is FM-1 A's, the bottom row (9-16) FM-1 B's:
 //     1-4 = KNOB1-4, 5 = SELECT, 6 = ALGORITHM, 7 = PRESETS, 8 = MASTER.
+//   Its pads (and drum sequencer) on any other channel: the top row (notes 36-43) plays FM-1 A, the
+//   bottom row (44-51) FM-1 B.
 //   Its clock, PLAY and STOP drive both FM-1s whenever the host's transport isn't running.
 // Each instance is FM-1 A or FM-1 B (its "side"); a new instance takes whichever side is free.
 class BeatStepPro : private juce::MidiInputCallback, private juce::Timer
@@ -24,8 +27,16 @@ public:
     bool isConnected() const { return connected.load(); }
     static bool isBeatStepPro (const juce::String& deviceName) { return deviceName.containsIgnoreCase ("BeatStep Pro") || deviceName.containsIgnoreCase ("BeatStepPro"); }
 
-    // the BeatStep Pro's factory Control-mode CCs: knobs 1-16
-    static constexpr int knobCcs[16] = { 10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72 };
+    // the CCs its knobs 1-16 send (Control mode) and how: absolute 0..127, or relative (centred on 64,
+    // or two's complement). Arturia's factory CCs until it's taught (`teach`), which is kept for good.
+    static constexpr int factoryCcs[16] = { 10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72 };
+    enum KnobMode { absolute = 0, relative64 = 1, relativeTwos = 2 };
+    int getKnobCc (int k) const { return knobCc[(size_t) k].load(); }
+    void teach();                  // the next 16 knobs turned, in order, are knobs 1-16
+    void cancelTeach() { teachStep.store (-1); }
+    int getTeachStep() const { return teachStep.load(); }   // -1: not teaching, else the knob to turn next (0..15)
+    void resetKnobs();             // back to the factory CCs
+    uint32_t getLastMessage() const { return lastMessage.load(); }   // status << 16 | data1 << 8 | data2
     // what knob 1-8 of a row does (FwEncoder roles, 7 = MASTER)
     static constexpr int knobTargets[8] = { 3, 4, 5, 6, 0, 1, 2, 7 };
     static constexpr int seqChannel[2] = { 1, 2 };
@@ -37,6 +48,15 @@ private:
     void timerCallback() override;    // finds the BeatStep Pro when it's plugged in, lets go when it's not
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
 
+    void loadKnobs();
+    void saveKnobs();
+    void learnKnob (uint8_t cc, uint8_t value);
+
+    std::array<std::atomic<int>, 16> knobCc {}, knobMode {};
+    std::atomic<int> teachStep { -1 };
+    int teachCc = -1, teachCount = 0;
+    uint8_t teachValues[8] {};
+    std::atomic<uint32_t> lastMessage { 0 };
     juce::CriticalSection lock;
     juce::Array<FM1Processor*> procs;
     std::unique_ptr<juce::MidiInput> input;
