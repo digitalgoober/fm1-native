@@ -25,6 +25,8 @@ public:
     ~FM1Editor() override;
 
     static constexpr int baseW = 1240, baseH = 720;
+    // in the FM-1 Native app's two-FM-1 window, which scales the editors itself: always 1240 x 720
+    void setFixedScale (bool f) { fixedScale = f; applyScale(); }
     void paint (juce::Graphics&) override {}
     void resized() override;
 
@@ -47,8 +49,9 @@ private:
     juce::Rectangle<int> navPlay() const   { return { 205, 13, 62, 28 }; }
     juce::Rectangle<int> navHub() const    { return { 267, 13, 128, 28 }; }
     juce::Rectangle<int> syncArea() const  { return { baseW - 380, 14, 120, 28 }; }
-    juce::Rectangle<int> learnArea() const      { return { 410, 13, 110, 28 }; }
-    juce::Rectangle<int> controllerArea() const { return { baseW - 708, 14, 240, 28 }; }
+    juce::Rectangle<int> learnArea() const      { return { 405, 13, 100, 28 }; }
+    juce::Rectangle<int> sideArea() const       { return { 527, 14, 70, 28 }; }
+    juce::Rectangle<int> controllerArea() const { return { 605, 14, 165, 28 }; }
     juce::Rectangle<int> channelArea() const    { return { baseW - 460, 14, 72, 28 }; }
     void showControllerMenu();
     void showChannelMenu();
@@ -62,6 +65,7 @@ private:
     juce::Viewport sideView;
     SideList side;
     bool hubShown = false;
+    bool fixedScale = false;
     double displayScale = 1.0;
     float meter = 0;
     uint32_t lastMidi = 0;

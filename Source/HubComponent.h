@@ -15,6 +15,9 @@ public:
     void setFilter (Filter f) { filter = f; rebuild(); }
     void setSort (Sort s) { sort = s; rebuild(); }
     Filter getFilter() const { return filter; }
+    void setAvailableOnly (bool on) { availableOnly.setToggleState (on, juce::dontSendNotification); rebuild(); }
+    bool getAvailableOnly() const { return availableOnly.getToggleState(); }
+    std::function<void()> onFiltersChanged;              // the sidebar's counts need redrawing
     Sort getSort() const { return sort; }
     int countFor (Filter) const;
 
@@ -36,7 +39,7 @@ private:
     FM1Processor& proc;
     juce::ListBox list { "hub", this };
     juce::TextEditor search;
-    juce::TextButton refresh { "REFRESH" }, fromFile { "INSTALL FILE" }, updateAll { "UPDATE ALL" };
+    juce::TextButton refresh { "REFRESH" }, fromFile { "INSTALL FILE" }, updateAll { "UPDATE ALL" }, getAll { "GET ALL" }, availableOnly { "AVAILABLE ONLY" };
     juce::Array<HubFirmware> rows;
     Filter filter = Filter::all;
     Sort sort = Sort::newest;

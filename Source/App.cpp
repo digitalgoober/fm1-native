@@ -1,0 +1,276 @@
+// The FM-1 Native app (the standalone build): one FM-1, or two side by side (A and B), each with its
+// own firmware, controller and MIDI channel, mixed to one audio output. Each FM-1 is a full plugin
+// instance, so the BeatStep Pro companion, the VIBE FM Link controllers and the Firmware Hub all work
+// as they do in a host.
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "Theme.h"
+
+namespace
+{
+juce::PropertiesFile::Options settingsOptions()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "FM-1 Native App";
+    o.filenameSuffix = ".settings";
+    o.osxLibrarySubFolder = "Application Support";
+    o.folderName = "FM-1 Native";
+    return o;
+}
+
+class Engine
+{
+public:
+    Engine()
+    {
+        graph = std::make_unique<juce::AudioProcessorGraph>();
+        out = graph->addNode (std::make_unique<juce::AudioProcessorGraph::AudioGraphIOProcessor> (juce::AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode));
+        for (int i = 0; i < 2; ++i)
+        {
+            std::unique_ptr<FM1Processor> p (dynamic_cast<FM1Processor*> (createPluginFilter()));
+            p->setSide (i);
+            fm[i] = p.get();
+            node[i] = graph->addNode (std::move (p));
+            for (int ch = 0; ch < 2; ++ch)
+                graph->addConnection ({ { node[i]->nodeID, ch }, { out->nodeID, ch } });
+        }
+        player.setProcessor (graph.get());
+    }
+
+    ~Engine()
+    {
+        devices.removeAudioCallback (&player);
+        player.setProcessor (nullptr);
+    }
+
+    void start (const juce::XmlElement* saved)
+    {
+        devices.initialise (0, 2, saved, true);
+        devices.addAudioCallback (&player);
+    }
+
+    void setTwo (bool on) { node[1]->setBypassed (! on); }
+
+    juce::AudioDeviceManager devices;
+    FM1Processor* fm[2] {};
+
+private:
+    std::unique_ptr<juce::AudioProcessorGraph> graph;
+    juce::AudioProcessorGraph::Node::Ptr out, node[2];
+    juce::AudioProcessorPlayer player;
+};
+
+class AppContent : public juce::Component, private juce::Timer
+{
+public:
+    AppContent()
+    {
+        settings = std::make_unique<juce::PropertiesFile> (settingsOptions());
+        for (int i = 0; i < 2; ++i)
+        {
+            juce::MemoryBlock mb;
+            if (mb.fromBase64Encoding (settings->getValue (i == 0 ? "stateA" : "stateB")) && mb.getSize() > 0)
+                engine.fm[i]->setStateInformation (mb.getData(), (int) mb.getSize());
+            engine.fm[i]->setSide (i);
+            editor[i].reset (dynamic_cast<FM1Editor*> (engine.fm[i]->createEditorIfNeeded()));
+            editor[i]->setFixedScale (true);
+            addChildComponent (*editor[i]);
+        }
+        two = settings->getBoolValue ("two", true);
+        view = settings->getIntValue ("view", 2);
+        auto audio = settings->getXmlValue ("audio");
+        engine.start (audio.get());
+        engine.setTwo (two);
+        layout();
+        setSize (1280, 800);
+        startTimer (10000);
+    }
+
+    ~AppContent() override
+    {
+        save();
+        for (int i = 0; i < 2; ++i)
+        {
+            editor[i].reset();
+        }
+    }
+
+    void save()
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            juce::MemoryBlock mb;
+            engine.fm[i]->getStateInformation (mb);
+            settings->setValue (i == 0 ? "stateA" : "stateB", mb.toBase64Encoding());
+        }
+        settings->setValue ("two", two);
+        settings->setValue ("view", view);
+        if (auto xml = engine.devices.createStateXml())
+            settings->setValue ("audio", xml.get());
+        settings->saveIfNeeded();
+    }
+
+    static constexpr int barH = 40;
+    juce::Rectangle<int> oneArea() const   { return { 16, 7, 70, 26 }; }
+    juce::Rectangle<int> twoArea() const   { return { 86, 7, 90, 26 }; }
+    juce::Rectangle<int> viewArea (int i) const { return { 210 + i * 50, 7, i == 2 ? 70 : 50, 26 }; }
+    juce::Rectangle<int> audioArea() const { return { getWidth() - 146, 7, 130, 26 }; }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colour (0xffdedcd6));
+        g.setColour (Theme::paper);
+        g.fillRect (0, 0, getWidth(), barH);
+        g.setColour (Theme::ink);
+        g.fillRect (0, barH - 2, getWidth(), 2);
+        auto seg = [&] (juce::Rectangle<int> r, const juce::String& t, bool on)
+        {
+            if (on) { g.setColour (Theme::ink); g.fillRect (r); }
+            g.setColour (Theme::ink);
+            g.drawRect (r.toFloat(), 1.5f);
+            g.setColour (on ? Theme::paper : Theme::ink);
+            g.setFont (Theme::mono (12.0f));
+            g.drawText (t, r, juce::Justification::centred);
+        };
+        seg (oneArea(), "ONE", ! two);
+        seg (twoArea(), "TWO FM-1s", two);
+        if (two)
+        {
+            seg (viewArea (0), "A", view == 0);
+            seg (viewArea (1), "B", view == 1);
+            seg (viewArea (2), "A + B", view == 2);
+        }
+        seg (audioArea(), "AUDIO SETTINGS", false);
+        if (two && view == 2)
+        {
+            g.setColour (Theme::ink);
+            g.setFont (Theme::mono (11.0f));
+            for (int i = 0; i < 2; ++i)
+                if (editor[i]->isVisible())
+                {
+                    auto b = editor[i]->getBoundsInParent();
+                    g.drawText (i == 0 ? "FM-1 A" : "FM-1 B", b.getX(), b.getY() - 18, 200, 16, juce::Justification::bottomLeft);
+                }
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        auto p = e.getPosition();
+        if (oneArea().contains (p)) { two = false; engine.setTwo (false); }
+        else if (twoArea().contains (p)) { two = true; engine.setTwo (true); }
+        else if (two && viewArea (0).contains (p)) view = 0;
+        else if (two && viewArea (1).contains (p)) view = 1;
+        else if (two && viewArea (2).contains (p)) view = 2;
+        else if (audioArea().contains (p)) { showAudioSettings(); return; }
+        else return;
+        layout();
+        repaint();
+    }
+
+    void resized() override { layout(); }
+
+private:
+    // each FM-1's editor is 1240 x 720; it's scaled so that the 240 x 240 screen lands on whole device
+    // pixels when it can be, else just to fit
+    void layout()
+    {
+        if (editor[0] == nullptr) return;
+        auto area = getLocalBounds().withTrimmedTop (barH).reduced (10);
+        const bool showA = ! two || view != 1, showB = two && view != 0;
+        editor[0]->setVisible (showA);
+        editor[1]->setVisible (showB);
+        const double ds = juce::jmax (1.0, (double) juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale);
+        const int W = FM1Editor::baseW, H = FM1Editor::baseH;
+
+        auto fit = [&] (juce::Rectangle<int> r) -> float
+        {
+            const double fmax = juce::jmin ((double) r.getWidth() / W, (double) r.getHeight() / H);
+            const int m = (int) std::floor (fmax * ds);    // device pixels per screen pixel
+            return m >= 1 ? (float) (m / ds) : (float) juce::jmax (0.1, fmax);
+        };
+        auto place = [&] (FM1Editor& ed, juce::Rectangle<int> r)
+        {
+            const float f = fit (r);
+            const float x = std::round ((float) r.getX() + ((float) r.getWidth() - W * f) * 0.5f);
+            const float y = std::round ((float) r.getY() + ((float) r.getHeight() - H * f) * 0.5f);
+            ed.setTopLeftPosition (0, 0);
+            ed.setTransform (juce::AffineTransform::scale (f).translated (x, y));
+        };
+        if (showA && showB)
+        {
+            // side by side or stacked, whichever shows them bigger
+            auto sideA = area.withWidth (area.getWidth() / 2), sideB = area.withTrimmedLeft (area.getWidth() / 2);
+            auto topA = area.withHeight (area.getHeight() / 2).withTrimmedTop (18), topB = area.withTrimmedTop (area.getHeight() / 2).withTrimmedTop (18);
+            sideA = sideA.withTrimmedTop (18); sideB = sideB.withTrimmedTop (18);
+            if (fit (sideA) >= fit (topA)) { place (*editor[0], sideA.reduced (4, 0)); place (*editor[1], sideB.reduced (4, 0)); }
+            else { place (*editor[0], topA); place (*editor[1], topB); }
+        }
+        else
+        {
+            place (*editor[showA ? 0 : 1], area);
+        }
+        repaint();
+    }
+
+    void showAudioSettings()
+    {
+        auto* sel = new juce::AudioDeviceSelectorComponent (engine.devices, 0, 0, 2, 2, false, false, true, false);
+        sel->setSize (500, 360);
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (sel);
+        o.dialogTitle = "Audio settings";
+        o.dialogBackgroundColour = Theme::paper;
+        o.escapeKeyTriggersCloseButton = true;
+        o.useNativeTitleBar = true;
+        o.resizable = false;
+        o.launchAsync();
+    }
+
+    void timerCallback() override { save(); }
+
+    Engine engine;
+    std::unique_ptr<juce::PropertiesFile> settings;
+    std::unique_ptr<FM1Editor> editor[2];
+    bool two = true;
+    int view = 2;    // 0 A, 1 B, 2 A + B
+};
+
+class MainWindow : public juce::DocumentWindow
+{
+public:
+    MainWindow() : juce::DocumentWindow ("FM-1 Native", Theme::paper, juce::DocumentWindow::allButtons)
+    {
+        setUsingNativeTitleBar (true);
+        setContentOwned (new AppContent(), true);
+        setResizable (true, true);
+        setResizeLimits (640, 420, 8000, 6000);
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        {
+            auto r = d->userArea.reduced (20);
+            setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 2560), juce::jmin (r.getHeight(), 860)));
+        }
+        setVisible (true);
+    }
+
+    void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+};
+
+class FM1App : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override    { return "FM-1 Native"; }
+    const juce::String getApplicationVersion() override { return "0.2.0"; }
+    bool moreThanOneInstanceAllowed() override           { return false; }
+    void initialise (const juce::String&) override       { window = std::make_unique<MainWindow>(); }
+    void shutdown() override                             { window.reset(); }
+    void systemRequestedQuit() override                  { quit(); }
+
+private:
+    std::unique_ptr<MainWindow> window;
+};
+}
+
+juce::JUCEApplicationBase* juce_CreateApplication();
+juce::JUCEApplicationBase* juce_CreateApplication() { return new FM1App(); }

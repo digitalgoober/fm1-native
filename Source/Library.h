@@ -61,7 +61,9 @@ public:
     int countUpdates() const;
 
     // downloads
-    void download (const juce::String& id);
+    void download (const juce::String& id);              // queued: at most a few download at once
+    int downloadAll();                                   // every firmware with a build that isn't installed; returns how many
+    int countDownloadable() const;
     float getProgress (const juce::String& id) const;     // 0..1 while downloading, else -1
     juce::String lastDownloadError;
 
@@ -81,6 +83,8 @@ private:
     juce::Time hubSynced;
     std::unique_ptr<Fetcher> fetcher;
     std::map<juce::String, std::unique_ptr<Download>> downloads;
+    juce::StringArray queued;
+    void startQueued();
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (Library)
 };

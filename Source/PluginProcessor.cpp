@@ -29,6 +29,8 @@ FM1Processor::FM1Processor()
     syncParam = params.getRawParameterValue ("sync");
     channelParam = params.getRawParameterValue ("channel");
     controller = std::make_unique<Controller> (*this);
+    side.store (beatstep->freeSide (this));
+    beatstep->add (this);
     resetCcs();
     for (auto& ch : lastCcValue) for (auto& v : ch) v = -1;
 
@@ -49,6 +51,7 @@ FM1Processor::FM1Processor()
 
 FM1Processor::~FM1Processor()
 {
+    beatstep->remove (this);
     controller.reset();
     stopTimer();
     timerCallback();
@@ -129,6 +132,41 @@ bool FM1Processor::handleCc (FwApi& api, uint8_t status, uint8_t cc, uint8_t val
     return true;
 }
 
+// a BeatStep Pro knob (absolute 0..127): MASTER follows it, an encoder turns by how far it moved,
+// and keeps turning at either end of its travel
+void FM1Processor::applyKnob (FwApi& api, int target, int value)
+{
+    if (! juce::isPositiveAndBelow (target, numCcTargets)) return;
+    if (target == ccMaster)
+    {
+        masterParam->store (value / 127.0f);
+        if (auto* p = params.getParameter ("master")) p->setValueNotifyingHost (value / 127.0f);
+        return;
+    }
+    auto& last = lastKnobValue[target];
+    int steps = last < 0 ? 0 : value - last;
+    if (steps == 0 && last >= 0 && value == 127) steps = 1;
+    if (steps == 0 && last >= 0 && value == 0) steps = -1;
+    last = value;
+    if (steps != 0)
+    {
+        api.enc (target, steps);
+        encTurns[(size_t) target] += steps;
+    }
+}
+
+void FM1Processor::companionMidi (uint8_t s, uint8_t a, uint8_t b)
+{
+    const auto scope = companionFifo.write (1);
+    if (scope.blockSize1 > 0) companionQueue[(size_t) scope.startIndex1] = { s, a, b };
+    else if (scope.blockSize2 > 0) companionQueue[(size_t) scope.startIndex2] = { s, a, b };
+}
+
+void FM1Processor::companionKnob (int target, uint8_t value)
+{
+    companionMidi (0, (uint8_t) target, value);
+}
+
 void FM1Processor::turnEncoder (int role, int steps)
 {
     if (role < 0 || role >= FWE_N || steps == 0) return;
@@ -206,6 +244,18 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         midi.swapWith (kept);
     }
 
+    // the BeatStep Pro: its notes join the host's MIDI, its knobs and clock are applied below
+    std::array<std::array<uint8_t, 3>, 256> bsp;
+    int nb = 0;
+    {
+        const auto scope = companionFifo.read (juce::jmin (companionFifo.getNumReady(), (int) bsp.size()));
+        for (int i = 0; i < scope.blockSize1; ++i) bsp[(size_t) nb++] = companionQueue[(size_t) (scope.startIndex1 + i)];
+        for (int i = 0; i < scope.blockSize2; ++i) bsp[(size_t) nb++] = companionQueue[(size_t) (scope.startIndex2 + i)];
+    }
+    for (int i = 0; i < nb; ++i)
+        if (auto& e = bsp[(size_t) i]; e[0] >= 0x80 && e[0] < 0xF0)
+            midi.addEvent (juce::MidiMessage (e[0], e[1], e[2]), 0);
+
     // keys held by MIDI, for the panel's glow
     uint32_t held = midiKeys.load();
     for (const auto m : midi)
@@ -268,6 +318,13 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
             add (0, s, a, b);
     }
     const bool sync = syncParam->load() > 0.5f;
+    const bool hostClock = sync && playing && bpm > 0.0;
+    for (int i = 0; i < nb; ++i)
+    {
+        auto& e = bsp[(size_t) i];
+        if (e[0] == 0) add (0, 0, e[1], e[2]);                       // a knob
+        else if (e[0] >= 0xF8 && ! hostClock) add (0, e[0], 0, 0);   // its clock, when the host's isn't running
+    }
     if (sync && playing && bpm > 0.0)
     {
         if (! wasPlaying) add (0, 0xFA, 0, 0);
@@ -304,6 +361,7 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     {
         if (evs[(size_t) i].pos > cur) { renderSpan (cur, evs[(size_t) i].pos); cur = evs[(size_t) i].pos; }
         auto& ev = evs[(size_t) i];
+        if (ev.s == 0) { applyKnob (api, ev.a, ev.b); continue; }
         if (! handleCc (api, ev.s, ev.a, ev.b))
             api.midi (ev.s, ev.a, ev.b);
     }
@@ -446,6 +504,7 @@ void FM1Processor::getStateInformation (juce::MemoryBlock& dest)
     auto state = params.copyState();
     state.setProperty ("firmware", getFirmwareId(), nullptr);
     state.setProperty ("uiScale", uiScaleStep.load(), nullptr);
+    state.setProperty ("side", side.load(), nullptr);
     juce::StringArray ccs;
     for (auto& m : ccMap) ccs.add (juce::String (m.load()));
     state.setProperty ("ccMap", ccs.joinIntoString (","), nullptr);
@@ -470,6 +529,8 @@ void FM1Processor::setStateInformation (const void* data, int size)
     juce::MemoryBlock save;
     save.fromBase64Encoding (state.getProperty ("save").toString());
     uiScaleStep.store ((int) state.getProperty ("uiScale", 0));
+    if (state.hasProperty ("side")) setSide ((int) state.getProperty ("side"));
+    state.removeProperty ("side", nullptr);
     if (state.hasProperty ("ccMap"))
     {
         auto ccs = juce::StringArray::fromTokens (state.getProperty ("ccMap").toString(), ",", "");

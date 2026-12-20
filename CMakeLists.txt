@@ -39,13 +39,16 @@ target_sources(FM1Native PRIVATE
     Source/PluginEditor.cpp
     Source/PanelComponent.cpp
     Source/HubComponent.cpp
-    Source/Controller.cpp)
+    Source/Controller.cpp
+    Source/Companion.cpp
+    Source/App.cpp)
 
 target_compile_definitions(FM1Native PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
     FM1_PORTS_REPO="${FM1_PORTS_REPO}")
 
 target_include_directories(FM1Native PRIVATE porter-src)

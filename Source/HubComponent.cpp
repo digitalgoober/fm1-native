@@ -40,12 +40,18 @@ HubComponent::HubComponent (FM1Processor& p) : proc (p)
     search.setColour (juce::TextEditor::textColourId, Theme::ink);
     search.onTextChange = [this] { rebuild(); };
 
-    for (auto* b : { &refresh, &fromFile, &updateAll })
+    for (auto* b : { &refresh, &fromFile, &updateAll, &getAll, &availableOnly })
     {
         addAndMakeVisible (*b);
         b->setLookAndFeel (&flatLook());
     }
     updateAll.setToggleState (true, juce::dontSendNotification);
+    getAll.setToggleState (true, juce::dontSendNotification);
+    getAll.onClick = [this] { proc.library->downloadAll(); };
+    // shows only firmwares with a build for this computer; on by default
+    availableOnly.setClickingTogglesState (true);
+    availableOnly.setToggleState (true, juce::dontSendNotification);
+    availableOnly.onClick = [this] { rebuild(); if (onFiltersChanged) onFiltersChanged(); };
     refresh.onClick = [this] { proc.library->refreshHub(); };
     updateAll.onClick = [this]
     {
@@ -78,13 +84,15 @@ HubComponent::HubComponent (FM1Processor& p) : proc (p)
 HubComponent::~HubComponent()
 {
     proc.library->removeChangeListener (this);
-    for (auto* b : { &refresh, &fromFile, &updateAll })
+    for (auto* b : { &refresh, &fromFile, &updateAll, &getAll, &availableOnly })
         b->setLookAndFeel (nullptr);
 }
 
 bool HubComponent::matches (const HubFirmware& f, Filter which) const
 {
     auto& lib = *proc.library;
+    if (availableOnly.getToggleState() && lib.findBuild (f.id) == nullptr && lib.findInstalled (f.id) == nullptr)
+        return false;
     switch (which)
     {
         case Filter::all:       return true;
@@ -118,6 +126,10 @@ void HubComponent::rebuild()
     auto n = proc.library->countUpdates();
     updateAll.setButtonText ("UPDATE ALL (" + juce::String (n) + ")");
     updateAll.setVisible (n > 0);
+    auto m = proc.library->countDownloadable();
+    getAll.setButtonText ("GET ALL (" + juce::String (m) + ")");
+    getAll.setVisible (m > 0);
+    resized();
     list.updateContent();
     list.repaint();
     repaint();
@@ -135,9 +147,11 @@ void HubComponent::resized()
 {
     auto r = getLocalBounds();
     auto bar = r.removeFromTop (60).reduced (22, 16);
-    updateAll.setBounds (bar.removeFromRight (140));
-    bar.removeFromRight (8);
+    if (updateAll.isVisible()) { updateAll.setBounds (bar.removeFromRight (140)); bar.removeFromRight (8); }
+    if (getAll.isVisible())    { getAll.setBounds (bar.removeFromRight (120)); bar.removeFromRight (8); }
     fromFile.setBounds (bar.removeFromRight (110));
+    bar.removeFromRight (8);
+    availableOnly.setBounds (bar.removeFromRight (130));
     bar.removeFromRight (8);
     refresh.setBounds (bar.removeFromRight (80));
     bar.removeFromRight (8);

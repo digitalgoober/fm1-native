@@ -55,6 +55,7 @@ FM1Editor::FM1Editor (FM1Processor& p) : juce::AudioProcessorEditor (p), proc (p
     panel.setTopLeftPosition (stageX + (stageW - PanelComponent::width) / 2, stageY + (stageH - PanelComponent::height) / 2 - 14);
     hub.setBounds (232, 56, baseW - 232, baseH - 56 - 32);
     hub.onLoad = [this] (const juce::String& id) { play (id); showPage (false); };
+    hub.onFiltersChanged = [this] { refreshSidebar(); };
 
     proc.library->addChangeListener (this);
     showPage (false);
@@ -157,7 +158,7 @@ void FM1Editor::applyScale()
     if (displayScale <= 0.0) displayScale = 1.0;
     int k = proc.uiScaleStep.load();
     if (k <= 0) k = juce::jmax (1, juce::roundToInt (displayScale));
-    const float s = (float) (k / displayScale);
+    const float s = fixedScale ? 1.0f : (float) (k / displayScale);
     content.setTransform (juce::AffineTransform::scale (s));
     setSize (juce::roundToInt (baseW * s), juce::roundToInt (baseH * s));
 }
@@ -192,7 +193,10 @@ void FM1Editor::showControllerMenu()
     {
         auto nm = Controller::displayName (ins[i], ins);
         auto label = nm + (ins[i].name.containsIgnoreCase ("VIBE FM Link") ? "  (FM-1, full control + screen)" : juce::String());
-        m.addItem (100 + i, label, true, proc.controller->getIdentifier() == ins[i].identifier);
+        if (BeatStepPro::isBeatStepPro (ins[i].name))
+            m.addItem (100 + i, nm + "  (automatic: FM-1 A and B companion)", false, false);
+        else
+            m.addItem (100 + i, label, true, proc.controller->getIdentifier() == ins[i].identifier);
     }
     if (ins.isEmpty()) m.addItem (2, "No MIDI devices found", false, false);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&content), [this, ins] (int r)
@@ -267,7 +271,19 @@ void FM1Editor::Content::paint (juce::Graphics& g)
 
     g.setFont (Theme::mono (11.0f));
     g.setColour (ed.midiFlash > 0 ? Theme::orange : Theme::rule);
-    g.fillEllipse ((float) W - 728, 24, 8, 8);
+    g.fillEllipse (513.0f, 24, 8, 8);
+
+    // which FM-1 this is for the BeatStep Pro: A or B (click to swap); the dot is lit while it's plugged in
+    {
+        auto sa = ed.sideArea();
+        const bool bsp = p.beatstep->isConnected();
+        g.setColour (Theme::ink);
+        g.drawRect (sa.toFloat(), 1.5f);
+        g.setColour (bsp ? Theme::orange : Theme::rule);
+        g.fillEllipse ((float) sa.getX() + 8, (float) sa.getCentreY() - 3, 6, 6);
+        g.setColour (Theme::ink);
+        g.drawText (juce::String ("FM-1 ") + (p.getSide() == 0 ? "A" : "B"), sa.withTrimmedLeft (14), juce::Justification::centred);
+    }
 
     // this instance's own controller (an FM-1 with VIBE FM Link...), and its MIDI channel
     auto ca = ed.controllerArea();
@@ -275,7 +291,7 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     g.setColour (Theme::ink);
     g.drawRect (ca.toFloat(), 1.5f);
     juce::String cname = ctl.getName().isEmpty() ? juce::String ("NO CONTROLLER")
-                       : ctl.getName().toUpperCase() + (ctl.isOpen() ? (ctl.isMirroring() ? juce::String::fromUTF8 (" Â· SCREEN") : juce::String()) : juce::String (" (OFF)"));
+                       : ctl.getName().toUpperCase() + (ctl.isOpen() ? (ctl.isMirroring() ? juce::String::fromUTF8 (" \xc2\xb7 SCREEN") : juce::String()) : juce::String (" (OFF)"));
     g.setColour (ctl.isOpen() ? Theme::ink : Theme::grey);
     g.drawText (cname, ca.reduced (8, 0), juce::Justification::centredLeft, true);
     auto cha = ed.channelArea();
@@ -324,6 +340,20 @@ void FM1Editor::Content::paint (juce::Graphics& g)
         // under the FM-1: what the four knobs do in the host
         g.setFont (Theme::mono (10.0f));
         const int y = ed.panel.getBottom() + 18;
+        if (p.beatstep->isConnected())
+        {
+            // the BeatStep Pro companion: what plays and turns this FM-1
+            const bool a = p.getSide() == 0;
+            const juce::String row = a ? "TOP ROW" : "BOTTOM ROW";
+            const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
+            g.setColour (Theme::orange);
+            g.fillEllipse (260.0f, y + 6.0f, 8, 8);
+            g.setColour (Theme::ink);
+            g.drawText ("BEATSTEP PRO" + dot + "FM-1 " + (a ? "A" : "B") + dot + "SEQ " + (a ? "1" : "2") + " PLAYS IT" + dot
+                            + row + " KNOBS (CONTROL MODE): KNOB1-4, SELECT, ALGORITHM, PRESETS, MASTER",
+                        276, y, W - 300, 20, juce::Justification::centredLeft, true);
+        }
+        else
         for (int i = 0; i < 4; ++i)
         {
             const int cx = 230 + (W - 230) / 2 - 330 + i * 170;
@@ -383,7 +413,7 @@ void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)
     auto pos = e.getPosition();
     if (ed.navPlay().contains (pos)) ed.showPage (false);
     else if (ed.navHub().contains (pos)) ed.showPage (true);
-    else if (ed.scaleArea().contains (pos)) ed.showScaleMenu();
+    else if (ed.scaleArea().contains (pos)) { if (! ed.fixedScale) ed.showScaleMenu(); }
     else if (ed.controllerArea().contains (pos)) ed.showControllerMenu();
     else if (! ed.hubShown && ed.learnArea().contains (pos))
     {
@@ -393,6 +423,7 @@ void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)
         repaint();
     }
     else if (ed.channelArea().contains (pos)) ed.showChannelMenu();
+    else if (ed.sideArea().contains (pos)) { ed.proc.setSide (1 - ed.proc.getSide()); repaint(); }
     else if (ed.syncArea().contains (pos))
     {
         auto* s = ed.proc.params.getParameter ("sync");

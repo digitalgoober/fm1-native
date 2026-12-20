@@ -203,7 +203,7 @@ struct Library::Download : public juce::URL::DownloadTaskListener
 
 //==============================================================================
 Library::Library()  { rescanInstalled(); }
-Library::~Library() { fetcher.reset(); downloads.clear(); }
+Library::~Library() { fetcher.reset(); queued.clear(); downloads.clear(); }
 
 void Library::rescanInstalled()
 {
@@ -312,17 +312,50 @@ int Library::countUpdates() const
 
 void Library::download (const juce::String& id)
 {
-    auto* b = findBuild (id);
-    if (b == nullptr || downloads.count (id)) return;
-    lastDownloadError = {};
-    downloads[id] = std::make_unique<Download> (*this, id, *b);
+    if (findBuild (id) == nullptr || downloads.count (id) || queued.contains (id)) return;
+    if (downloads.empty() && queued.isEmpty()) lastDownloadError = {};
+    queued.add (id);
+    startQueued();
     sendChangeMessage();
+}
+
+void Library::startQueued()
+{
+    constexpr size_t maxAtOnce = 4;
+    while (downloads.size() < maxAtOnce && ! queued.isEmpty())
+    {
+        auto id = queued[0];
+        queued.remove (0);
+        if (auto* b = findBuild (id))
+            downloads[id] = std::make_unique<Download> (*this, id, *b);
+    }
+}
+
+int Library::countDownloadable() const
+{
+    int n = 0;
+    for (auto& [id, b] : builds)
+        if (findHub (id) != nullptr && findInstalled (id) == nullptr && ! downloads.count (id) && ! queued.contains (id))
+            ++n;
+    return n;
+}
+
+int Library::downloadAll()
+{
+    juce::StringArray ids;
+    for (auto& [id, b] : builds)
+        if (findHub (id) != nullptr && findInstalled (id) == nullptr && ! downloads.count (id) && ! queued.contains (id))
+            ids.add (id);
+    for (auto& id : ids)
+        download (id);
+    return ids.size();
 }
 
 float Library::getProgress (const juce::String& id) const
 {
     auto it = downloads.find (id);
-    return it == downloads.end() ? -1.0f : it->second->fraction.load();
+    if (it != downloads.end()) return it->second->fraction.load();
+    return queued.contains (id) ? 0.0f : -1.0f;
 }
 
 void Library::downloadFinished (const juce::String& id, bool ok, juce::String error)
@@ -361,6 +394,7 @@ void Library::downloadFinished (const juce::String& id, bool ok, juce::String er
         d->temp.deleteFile();
         lastDownloadError = displayName (id) + ": " + error;
     }
+    startQueued();
     rescanInstalled();
 }
 

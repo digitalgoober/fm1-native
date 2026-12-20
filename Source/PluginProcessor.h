@@ -4,6 +4,7 @@
 #include "FirmwareModule.h"
 #include "Library.h"
 #include "Controller.h"
+#include "Companion.h"
 #include <array>
 
 // The plugin: runs one FM-1 firmware natively. Every call into the firmware happens on the audio
@@ -73,6 +74,13 @@ public:
     std::unique_ptr<Controller> controller;   // hardware this instance opens itself (an FM-1 with VIBE FM Link...)
     int getChannel() const { return juce::roundToInt (channelParam->load()); }   // host MIDI: 0 = all, else 1..16
 
+    // the BeatStep Pro companion (Companion.h): which FM-1 this instance is, A (0) or B (1)
+    juce::SharedResourcePointer<BeatStepPro> beatstep;
+    int getSide() const { return side.load(); }
+    void setSide (int s) { side.store (juce::jlimit (0, 1, s)); }
+    void companionMidi (uint8_t s, uint8_t a, uint8_t b);   // from the companion's MIDI thread
+    void companionKnob (int target, uint8_t value);
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout();
     void timerCallback() override;
@@ -102,7 +110,14 @@ private:
     std::atomic<float>* macroParam[4] {};
     std::atomic<float>* syncParam = nullptr;
     std::atomic<float>* channelParam = nullptr;
-    juce::SpinLock encoderWriteLock;   // the editor and a controller both turn knobs
+    juce::SpinLock encoderWriteLock;
+
+    // from the BeatStep Pro (one writer: its MIDI thread); status 0 = a knob: data1 target, data2 value
+    std::atomic<int> side { 0 };
+    juce::AbstractFifo companionFifo { 1024 };
+    std::array<std::array<uint8_t, 3>, 1024> companionQueue {};
+    int lastKnobValue[numCcTargets] { -1, -1, -1, -1, -1, -1, -1, -1 };
+    void applyKnob (FwApi&, int target, int value);   // the editor and a controller both turn knobs
 
     // audio: the firmware's rate to the host's
     double hostRate = 48000.0;

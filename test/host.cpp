@@ -60,10 +60,47 @@ static int runTest (int argc, char** argv)
     check (energy / 139 > 0.005, "sound comes out at 48 kHz from a 44.1 kHz firmware");
     check (p->copyScreen (scr, serial), "the screen updates");
 
+    // the BeatStep Pro companion: this is FM-1 A; a second instance becomes FM-1 B
+    {
+        std::unique_ptr<FM1Processor> pb;
+        onUi ([&] { pb.reset (dynamic_cast<FM1Processor*> (createPluginFilter())); });
+        check (p->getSide() == 0 && pb->getSide() == 1, "a second instance becomes FM-1 B");
+        pb->loadFirmware ("testfw");
+        pb->prepareToPlay (48000.0, 512);
+        auto& bsp = *p->beatstep;
+        auto run = [&] { juce::MidiBuffer m1, m2; p->processBlock (buf, m1); pb->processBlock (buf, m2); };
+        bsp.feed (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100));    // sequencer 1
+        bsp.feed (juce::MidiMessage::noteOn (2, 65, (juce::uint8) 100));    // sequencer 2
+        run();
+        check (((p->getKeysHeld() >> 9) & 1u) && ! ((p->getKeysHeld() >> 12) & 1u), "BeatStep Pro sequencer 1 plays FM-1 A only");
+        check (((pb->getKeysHeld() >> 12) & 1u) && ! ((pb->getKeysHeld() >> 9) & 1u), "BeatStep Pro sequencer 2 plays FM-1 B only");
+        bsp.feed (juce::MidiMessage::noteOff (1, 62));
+        bsp.feed (juce::MidiMessage::noteOff (2, 65));
+        run();
+        const int a2 = p->getEncoderTurns (FWE_K2), b2 = pb->getEncoderTurns (FWE_K2), bs = pb->getEncoderTurns (FWE_SELECT);
+        for (int v : { 40, 50 }) { bsp.feed (juce::MidiMessage::controllerEvent (1, 74, v)); run(); }    // knob 2: A's KNOB2
+        for (int v : { 40, 47 }) { bsp.feed (juce::MidiMessage::controllerEvent (1, 17, v)); run(); }    // knob 13: B's SELECT
+        check (p->getEncoderTurns (FWE_K2) - a2 == 10 && pb->getEncoderTurns (FWE_K2) == b2, "BeatStep Pro knob 2 turns A's KNOB2");
+        check (pb->getEncoderTurns (FWE_SELECT) - bs == 7, "BeatStep Pro knob 13 turns B's SELECT");
+        bsp.feed (juce::MidiMessage::controllerEvent (1, 72, 127));     // knob 16: B's MASTER
+        run();
+        check (pb->params.getRawParameterValue ("master")->load() > 0.99f, "BeatStep Pro knob 16 sets B's MASTER");
+        pb->setSide (0);
+        p->setSide (1);
+        bsp.feed (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100));
+        run();
+        check (((pb->getKeysHeld() >> 9) & 1u) && ! ((p->getKeysHeld() >> 9) & 1u), "swapping A and B swaps what the BeatStep Pro plays");
+        bsp.feed (juce::MidiMessage::noteOff (1, 62));
+        run();
+        p->setSide (0);
+        onUi ([&] { pb.reset(); });
+    }
+
     // the editor turns an encoder: it reaches the firmware and its save
+    const int k2 = p->getEncoderTurns (FWE_K2);
     p->turnEncoder (FWE_K2, 5);
     for (int b = 0; b < 120; ++b) { juce::MidiBuffer m; p->processBlock (buf, m); }
-    check (p->getEncoderTurns (FWE_K2) == 5, "encoder turns reach the firmware");
+    check (p->getEncoderTurns (FWE_K2) - k2 == 5, "encoder turns reach the firmware");
     // a BeatStep knob (CC 10, absolute) turns KNOB1; pushing past 127 keeps turning
     {
         const int before = p->getEncoderTurns (FWE_K1);
@@ -160,6 +197,28 @@ static int runTest (int argc, char** argv)
     pump (300);
     shot ("hub.png");
     std::printf ("     hub state %d, catalogue %d, error: %s\n", (int) p->library->getHubState(), p->library->getCatalogue().size(), p->library->getHubError().toRawUTF8());
+    // with a builds index in place (the ports-url override), GET ALL installs every available firmware
+    int avail = 0, before = 0;
+    onUi ([&] { avail = p->library->countDownloadable(); before = p->library->getInstalled().size(); });
+    if (avail > 0)
+    {
+        onUi ([&] { p->library->downloadAll(); });
+        pump (300);
+        shot ("hub-getall.png");
+        for (int i = 0; i < 100; ++i)
+        {
+            int left = 0;
+            onUi ([&] { left = p->library->countDownloadable(); for (auto& f : p->library->getCatalogue()) left += p->library->getProgress (f.id) >= 0.0f ? 1 : 0; });
+            if (left == 0) break;
+            pump (100);
+        }
+        int after = 0;
+        onUi ([&] { after = p->library->getInstalled().size(); });
+        std::printf ("     %d available, installed %d -> %d\n", avail, before, after);
+        check (after - before == avail, "GET ALL installs every available firmware");
+        pump (300);
+        shot ("hub-after.png");
+    }
     onUi ([&] { ed.reset(); p.reset(); });
     std::printf (fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
