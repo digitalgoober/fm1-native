@@ -233,6 +233,11 @@ void TapePanel::paint (juce::Graphics& g)
     g.setColour (juce::Colours::black.withAlpha (0.35f));
     g.drawRoundedRectangle (mw, 4, 1.2f);
     drawMeter (g, { m.getX() + 54, m.getY() + 64, 14, 332 }, master[0]);
+    // the limiter: a latching push button, in when on; its lamp glows while it's pulling the level down
+    {
+        const bool on = tape.limiterOn.load(), working = on && tape.limiterReduction.load() < -0.5f;
+        drawButton (g, limiterArea(), "LIMIT", on, working ? recRed : ledOrange);
+    }
     drawMeter (g, { m.getX() + 96, m.getY() + 64, 14, 332 }, master[1]);
     g.setColour (legend);
     g.setFont (label (10));
@@ -515,9 +520,12 @@ void TapePanel::drawButton (juce::Graphics& g, juce::Rectangle<int> ri, const ju
 {
     // a small light-grey push button, with its LED when it has one
     auto r = ri.toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.fillRoundedRectangle (r.translated (0, 2), 3);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xffd9d5cd), 0, r.getY(), juce::Colour (0xffb5b1a9), 0, r.getBottom(), false));
+    const bool latched = on && ! led.isTransparent();
+    g.setColour (juce::Colours::black.withAlpha (latched ? 0.55f : 0.35f));
+    g.fillRoundedRectangle (latched ? r.expanded (1) : r.translated (0, 2), 3);
+    if (latched) r = r.translated (0, 1.5f).reduced (0.5f);    // pushed in, sitting lower in its hole
+    g.setGradientFill (latched ? juce::ColourGradient (juce::Colour (0xffaaa69e), 0, r.getY(), juce::Colour (0xffc4c0b8), 0, r.getBottom(), false)
+                               : juce::ColourGradient (juce::Colour (0xffd9d5cd), 0, r.getY(), juce::Colour (0xffb5b1a9), 0, r.getBottom(), false));
     g.fillRoundedRectangle (r, 3);
     auto t = r;
     if (! led.isTransparent())
@@ -723,6 +731,7 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
         tape.record();
     }
     else if (tapeMenuArea().contains (p)) showTapeMenu();
+    else if (limiterArea().contains (p)) { tape.limiterOn = ! tape.limiterOn.load(); if (onMasterChange) onMasterChange(); repaint(); }
     else if (onShowFx && (twoInputs == nullptr || twoInputs()) && fxArea (1).contains (p)) onShowFx (1, fxArea (1));
     else if (onShowFx && fxArea (0).withWidth ((twoInputs == nullptr || twoInputs()) ? 128 : 262).contains (p)) onShowFx (0, fxArea (0).withWidth ((twoInputs == nullptr || twoInputs()) ? 128 : 262));
     else if (bounceArea().contains (p))
@@ -846,6 +855,7 @@ juce::String TapePanel::metaXml() const
     x.setAttribute ("hiss", tape.hiss.load());
     x.setAttribute ("pitch", tape.pitch.load());
     x.setAttribute ("saturation", tape.saturation.load());
+    x.setAttribute ("limiter", tape.limiterOn.load());
     for (int t = 0; t < FourTrack::numTracks; ++t)
     {
         auto* e = x.createNewChildElement ("TRACK");
@@ -876,6 +886,7 @@ void TapePanel::applyMeta (const juce::String& text)
     hissKnob.setValue (x->getDoubleAttribute ("hiss", 0.1), juce::sendNotificationSync);
     pitchKnob.setValue (x->getDoubleAttribute ("pitch", 0.0), juce::sendNotificationSync);
     satKnob.setValue (x->getDoubleAttribute ("saturation", 0.0), juce::sendNotificationSync);
+    tape.limiterOn = x->getBoolAttribute ("limiter", false);
     for (auto* e : x->getChildWithTagNameIterator ("TRACK"))
     {
         const int t = e->getIntAttribute ("n") - 1;

@@ -72,6 +72,10 @@ public:
     std::atomic<float> clickLevel { 0.5f };
     // the tape's own character on playback (and in the bounce): wow, flutter and hiss, 0..1
     std::atomic<float> wow { 0.2f }, flutter { 0.2f }, hiss { 0.1f }, pitch { 0.0f }, saturation { 0.0f };   // pitch in semitones -12..12, saturation 0..1
+    // master limiter: a push button on the master section, on everything you hear and on the bounce
+    std::atomic<bool> limiterOn { false };
+    std::atomic<float> limiterReduction { 0.0f };   // dB of gain reduction, for the GR lamp
+    void limitMaster (float* const* out, int numOut, int n) { if (limiterOn.load()) masterLimiter.process (out, numOut, n, sampleRateOrDefault(), &limiterReduction); else limiterReduction = 0; }
     std::atomic<float> outPeak[2] { {0.0f}, {0.0f} };   // the app's output, for the master meter (the app's mixer writes it)
     int countInBeat() const { const int b = countInLeft.load(); return b > 0 ? 4 - (int) ((b - 1) / juce::jmax (1.0, framesPerBeat())) : 0; }
 
@@ -152,5 +156,14 @@ private:
         juce::Random rng;
     };
     Character character;
+
+    // brickwall-style peak limiter: instant attack, smooth release, ceiling -0.3 dBFS
+    struct Limiter
+    {
+        float gain = 1.0f;
+        void process (float* const* ch, int numCh, int n, double sr, std::atomic<float>* gr);
+    };
+    Limiter masterLimiter;
+    double sampleRateOrDefault() const { return rate.load() > 0 ? rate.load() : 48000.0; }
     std::vector<float> mixL, mixR;
 };

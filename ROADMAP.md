@@ -24,8 +24,9 @@ Steps:
 7. Test on hardware: audio latency, CPU load with two FM-1s plus the 4-track, saves to SD.
 
 ## In progress (macOS app)
-- 4-track recorder (app only): per-track 3-band EQ, pan, volume, mute, solo,
-  bounce to WAV in a folder chosen in Settings.
+- 4-track recorder (app only): portastudio console with trim, input and mode switches (stereo, mono,
+  L/R pairs), 3-band EQ, pan, faders, mute, solo, bounce-down, takes library, saved tapes as folders,
+  wow / flutter / pitch / saturation / hiss, per-FM-1 DAC and multi-FX in the deck, master limiter.
 - Skins: per-FM-1 colour options modelled on M-VAVE's stock colourways.
 
 ## Next for the macOS app
@@ -36,6 +37,19 @@ Steps:
 - Hardware FM-1 stats screen (on hold while em tries VIBE FM Link): a per-FM-1 setting to send a stats
   page (firmware name, A/B, tempo, 4-track state, DAC and FX) to the unit's screen instead of the mirror.
 
+## A family of programs sharing one 4-track (em, 2026-12-22)
+- Every program we build together (FM-1 Native now; later ideas such as a Mellotron-style tape
+  keyboard) gets the same built-in 4-track: cassette deck, portastudio console, tape knobs, master limiter.
+- Tapes are interchangeable. A .fm1tape folder (Tracks 1-4 WAVs plus Misc. Project Recordings) saved in
+  one program opens in any other with its recorded audio intact, so you can start a tape on FM-1 Native
+  and overdub the Mellotron-style program onto the free tracks.
+- How: pull the recorder (FourTrack, TapePanel, cassette art, tape format) out into a shared module that
+  every program links. Keep the tape format versioned and program-neutral. A tape notes which program
+  recorded each track, and a program ignores settings it doesn't know (such as another program's FX).
+- All programs share one Tapes folder by default, so a tape shows up in every program's Open tape list.
+
 ## Later
+- Native app ports (em, 2026-12-22, after screenshots are approved): Windows and Linux apps, an Android
+  app, and Windows and Linux VST3s (all FM-1 features, no tape recorder) built in CI next to the Mac one.
 - Windows build.
 - BeatStep Pro touch slider mapping.

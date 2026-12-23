@@ -310,6 +310,22 @@ static int runTest (int argc, char** argv)
         std::vector<float> al (blk), ar (blk), bl (blk), br (blk), ol (blk), orr (blk);
         const float* a[2] = { al.data(), ar.data() }; const float* b[2] = { bl.data(), br.data() };
         float* o[2] = { ol.data(), orr.data() };
+        {
+            // the master limiter holds a +12 dB signal under -0.3 dBFS, and does nothing when off
+            for (int i = 0; i < blk; ++i) ol[(size_t) i] = orr[(size_t) i] = 4.0f * std::sin (0.05f * (float) i);
+            tape.limitMaster (o, 2, blk);
+            check (std::abs (ol[100]) > 1.0f, "the limiter is out of the way when off");
+            tape.limiterOn = true;
+            float pk = 0;
+            for (int rep = 0; rep < 4; ++rep)
+            {
+                for (int i = 0; i < blk; ++i) ol[(size_t) i] = orr[(size_t) i] = 4.0f * std::sin (0.05f * (float) i);
+                tape.limitMaster (o, 2, blk);
+                for (int i = 0; i < blk; ++i) pk = std::max (pk, std::abs (ol[(size_t) i]));
+            }
+            check (pk <= 0.967f && pk > 0.8f && tape.limiterReduction.load() < -6.0f, "the master limiter holds the peak under -0.3 dBFS");
+            tape.limiterOn = false;
+        }
         auto run = [&] (int blocks, float freqA, float freqB, double& outEnergy)
         {
             static double ph = 0;

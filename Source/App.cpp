@@ -74,6 +74,7 @@ public:
             }
         }
         tape.process (bufs[0].getArrayOfReadPointers(), bufs[1].getArrayOfReadPointers(), out.getArrayOfWritePointers(), out.getNumChannels(), n);
+        tape.limitMaster (out.getArrayOfWritePointers(), out.getNumChannels(), n);
         for (int ch = 0; ch < juce::jmin (2, out.getNumChannels()); ++ch)
             tape.outPeak[ch].store (juce::jmax (tape.outPeak[ch].load(), out.getMagnitude (ch, 0, n)));
     }

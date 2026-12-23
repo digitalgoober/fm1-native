@@ -274,6 +274,7 @@ bool FourTrack::bounce (const juce::File& mix, bool stems, juce::String& error)
         for (int ti = 0; ti < numTracks; ++ti) fresh[(size_t) ti].set (tracks[(size_t) ti], rate.load());
         Character ch;
         ch.prepare (rate.load());   // fresh heads for the bounce
+        Limiter bounceLimiter;
         if (! write (mix, [&] (juce::int64 at, int n, float* l, float* r)
         {
             for (int ti = 0; ti < numTracks; ++ti)
@@ -283,6 +284,7 @@ bool FourTrack::bounce (const juce::File& mix, bool stems, juce::String& error)
                     for (int i = 0; i < n; ++i) { l[i] += tl[(size_t) i]; r[i] += tr[(size_t) i]; }
                 }
             ch.process (l, r, n, wow.load(), flutter.load(), hiss.load(), pitch.load(), saturation.load());
+            if (limiterOn.load()) { float* lr[2] = { l, r }; bounceLimiter.process (lr, 2, n, rate.load(), nullptr); }
         }))
             return false;
     }
@@ -564,4 +566,25 @@ void FourTrack::Character::process (float* l, float* r, int n, float wowAmt, flo
         }
         w = (w + 1) % size;
     }
+}
+
+void FourTrack::Limiter::process (float* const* ch, int numCh, int n, double sr, std::atomic<float>* gr)
+{
+    const float ceiling = 0.966f;                                   // -0.3 dBFS
+    const float release = (float) std::exp (-1.0 / (0.12 * sr));   // 120 ms
+    float minGain = 1.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        float pk = 0.0f;
+        for (int c = 0; c < numCh; ++c) pk = juce::jmax (pk, std::abs (ch[c][i]));
+        const float want = pk > ceiling ? ceiling / pk : 1.0f;
+        gain = want < gain ? want : want + (gain - want) * release;
+        for (int c = 0; c < numCh; ++c)
+        {
+            float y = ch[c][i] * gain;
+            ch[c][i] = juce::jlimit (-ceiling, ceiling, y);
+        }
+        minGain = juce::jmin (minGain, gain);
+    }
+    if (gr != nullptr) gr->store (juce::Decibels::gainToDecibels (minGain));
 }
