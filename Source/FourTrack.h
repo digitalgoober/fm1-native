@@ -64,6 +64,7 @@ public:
     std::atomic<bool> clickOn { false }, countIn { true };
     std::atomic<double> clickBpm { 120.0 };
     std::atomic<float> clickLevel { 0.5f };
+    std::atomic<float> outPeak[2] { {0.0f}, {0.0f} };   // the app's output, for the master meter (the app's mixer writes it)
     int countInBeat() const { const int b = countInLeft.load(); return b > 0 ? 4 - (int) ((b - 1) / juce::jmax (1.0, framesPerBeat())) : 0; }
 
     // the mix of the four tracks (mutes and levels as set) to a 24-bit WAV, and with stems each track

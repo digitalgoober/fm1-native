@@ -74,6 +74,8 @@ public:
             }
         }
         tape.process (bufs[0].getArrayOfReadPointers(), bufs[1].getArrayOfReadPointers(), out.getArrayOfWritePointers(), out.getNumChannels(), n);
+        for (int ch = 0; ch < juce::jmin (2, out.getNumChannels()); ++ch)
+            tape.outPeak[ch].store (juce::jmax (tape.outPeak[ch].load(), out.getMagnitude (ch, 0, n)));
     }
 
     const juce::String getName() const override { return "FM-1 Native"; }
@@ -157,7 +159,6 @@ public:
         }
         two = settings->getBoolValue ("two", true);
         view = settings->getIntValue ("view", 2);
-        showTape = settings->getBoolValue ("tape", true);
         engine.fx[0].fromString (settings->getValue ("fxA"));
         engine.fx[1].fromString (settings->getValue ("fxB"));
         tapePanel.recordingsFolder = [this] { return recordFolder(); };
@@ -193,7 +194,6 @@ public:
         }
         settings->setValue ("two", two);
         settings->setValue ("view", view);
-        settings->setValue ("tape", showTape);
         settings->setValue ("click", engine.tape.clickOn.load());
         settings->setValue ("countIn", engine.tape.countIn.load());
         settings->setValue ("clickBpm", engine.tape.clickBpm.load());
@@ -207,14 +207,20 @@ public:
     static constexpr int barH = 40;
     juce::Rectangle<int> oneArea() const   { return { 16, 7, 70, 26 }; }
     juce::Rectangle<int> twoArea() const   { return { 86, 7, 90, 26 }; }
-    juce::Rectangle<int> viewArea (int i) const { return { 210 + i * 50, 7, i == 2 ? 70 : 50, 26 }; }
+    // the view tabs: A, B, A + B and 4-TRACK with two FM-1s; FM-1 and 4-TRACK with one
+    struct Tab { juce::Rectangle<int> r; const char* name; int view; };
+    std::vector<Tab> tabs() const
+    {
+        if (two) return { { { 210, 7, 50, 26 }, "A", 0 }, { { 260, 7, 50, 26 }, "B", 1 }, { { 310, 7, 70, 26 }, "A + B", 2 }, { { 380, 7, 90, 26 }, "4-TRACK", 3 } };
+        return { { { 210, 7, 70, 26 }, "FM-1", 0 }, { { 280, 7, 90, 26 }, "4-TRACK", 3 } };
+    }
+    bool tapeView() const { return view == 3; }
     juce::Rectangle<int> audioArea() const { return { getWidth() - 116, 7, 100, 26 }; }
-    juce::Rectangle<int> tapeArea() const  { return { getWidth() - 226, 7, 100, 26 }; }
     juce::Rectangle<int> fxArea (int i) const { return { getWidth() - 326 - (1 - i) * 80, 7, 80, 26 }; }
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xffdedcd6));
+        g.fillAll (tapeView() ? juce::Colour (0xff151413) : juce::Colour (0xffdedcd6));
         g.setColour (Theme::paper);
         g.fillRect (0, 0, getWidth(), barH);
         g.setColour (Theme::ink);
@@ -230,17 +236,12 @@ public:
         };
         seg (oneArea(), "ONE", ! two);
         seg (twoArea(), "TWO FM-1s", two);
-        if (two)
-        {
-            seg (viewArea (0), "A", view == 0);
-            seg (viewArea (1), "B", view == 1);
-            seg (viewArea (2), "A + B", view == 2);
-        }
+        for (auto& t : tabs())
+            seg (t.r, t.name, t.view == 3 ? tapeView() : two ? view == t.view : ! tapeView());
         seg (audioArea(), "SETTINGS", false);
-        seg (tapeArea(), "4-TRACK", showTape);
         seg (fxArea (0), two ? "FX A" : "FX", false);
         if (two) seg (fxArea (1), "FX B", false);
-        if (two && view == 2)
+        if (two && view == 2 && ! tapeView())
         {
             g.setColour (Theme::ink);
             g.setFont (Theme::mono (11.0f));
@@ -258,11 +259,12 @@ public:
         auto p = e.getPosition();
         if (oneArea().contains (p)) { two = false; engine.setTwo (false); }
         else if (twoArea().contains (p)) { two = true; engine.setTwo (true); }
-        else if (two && viewArea (0).contains (p)) view = 0;
-        else if (two && viewArea (1).contains (p)) view = 1;
-        else if (two && viewArea (2).contains (p)) view = 2;
         else if (audioArea().contains (p)) { showSettingsMenu(); return; }
-        else if (tapeArea().contains (p)) showTape = ! showTape;
+        else if (const auto ts = tabs(); std::any_of (ts.begin(), ts.end(), [&] (const Tab& t) { return t.r.contains (p); }))
+        {
+            for (auto& t : ts)
+                if (t.r.contains (p)) view = t.view;
+        }
         else if (fxArea (0).contains (p)) { showFx (0); return; }
         else if (two && fxArea (1).contains (p)) { showFx (1); return; }
         else return;
@@ -279,10 +281,9 @@ private:
     {
         if (editor[0] == nullptr) return;
         auto area = getLocalBounds().withTrimmedTop (barH);
-        tapePanel.setVisible (showTape);
-        if (showTape) tapePanel.setBounds (area.removeFromBottom (TapePanel::height));
         area = area.reduced (10);
-        const bool showA = ! two || view != 1, showB = two && view != 0;
+        const bool showA = ! tapeView() && (! two || view != 1), showB = ! tapeView() && two && view != 0;
+        tapePanel.setVisible (tapeView());
         editor[0]->setVisible (showA);
         editor[1]->setVisible (showB);
         const double ds = juce::jmax (1.0, (double) juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale);
@@ -294,7 +295,7 @@ private:
             const int m = (int) std::floor (fmax * ds);    // device pixels per screen pixel
             return m >= 1 ? (float) (m / ds) : (float) juce::jmax (0.1, fmax);
         };
-        auto place = [&] (FM1Editor& ed, juce::Rectangle<int> r)
+        auto place = [&] (juce::Component& ed, juce::Rectangle<int> r)
         {
             const float f = fit (r);
             const float x = std::round ((float) r.getX() + ((float) r.getWidth() - W * f) * 0.5f);
@@ -302,7 +303,16 @@ private:
             ed.setTopLeftPosition (0, 0);
             ed.setTransform (juce::AffineTransform::scale (f).translated (x, y));
         };
-        if (showA && showB)
+        static_assert (TapePanel::baseW == FM1Editor::baseW && TapePanel::baseH == FM1Editor::baseH, "the 4-track is drawn at the FM-1's size");
+        if (tapeView())
+        {
+            // no pixel screen to keep sharp: the deck fills the window
+            const float f = (float) juce::jmin ((double) area.getWidth() / W, (double) area.getHeight() / H);
+            tapePanel.setTopLeftPosition (0, 0);
+            tapePanel.setTransform (juce::AffineTransform::scale (f).translated (std::round ((float) area.getX() + ((float) area.getWidth() - W * f) * 0.5f),
+                                                                                 std::round ((float) area.getY() + ((float) area.getHeight() - H * f) * 0.5f)));
+        }
+        else if (showA && showB)
         {
             // side by side or stacked, whichever shows them bigger
             auto sideA = area.withWidth (area.getWidth() / 2), sideB = area.withTrimmedLeft (area.getWidth() / 2);
@@ -311,7 +321,7 @@ private:
             if (fit (sideA) >= fit (topA)) { place (*editor[0], sideA.reduced (4, 0)); place (*editor[1], sideB.reduced (4, 0)); }
             else { place (*editor[0], topA); place (*editor[1], topB); }
         }
-        else
+        else if (showA || showB)
         {
             place (*editor[showA ? 0 : 1], area);
         }
@@ -399,9 +409,8 @@ private:
     std::unique_ptr<FM1Editor> editor[2];
     TapePanel tapePanel { engine.tape };
     std::unique_ptr<juce::FileChooser> chooser;
-    bool showTape = true;
     bool two = true;
-    int view = 2;    // 0 A, 1 B, 2 A + B
+    int view = 2;    // 0 A, 1 B, 2 A + B, 3 the 4-track
 };
 
 class MainWindow : public juce::DocumentWindow
