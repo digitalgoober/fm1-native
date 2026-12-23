@@ -57,8 +57,11 @@ target_compile_definitions(FM1Native PUBLIC
 
 target_include_directories(FM1Native PRIVATE porter-src)
 
+# the 4-track's cassette (tools/render_cassette.py)
+juce_add_binary_data(FM1Resources SOURCES Source/Resources/cassette.png Source/Resources/NothingYouCouldDo.ttf)
+
 target_link_libraries(FM1Native
-    PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_dsp
+    PRIVATE FM1Resources juce::juce_audio_utils juce::juce_cryptography juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 if(UNIX AND NOT APPLE)

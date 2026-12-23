@@ -43,6 +43,12 @@ public:
     bool isMuted (int t) const        { return tracks[(size_t) t].muted.load(); }
     void setSource (int t, int s)     { tracks[(size_t) t].source.store (s); }
     int getSource (int t) const       { return tracks[(size_t) t].source.load(); }
+    // how a track takes its source: stereo, mono (L + R summed), or one side of a stereo pair
+    enum Mode { stereo = 0, mono = 1, leftOnly = 2, rightOnly = 3 };
+    void setMode (int t, int m)       { tracks[(size_t) t].mode.store (m); }
+    int getMode (int t) const         { return tracks[(size_t) t].mode.load(); }
+    void setTrim (int t, float db)    { tracks[(size_t) t].trim.store (juce::Decibels::decibelsToGain (db)); tracks[(size_t) t].trimDb.store (db); }
+    float getTrim (int t) const       { return tracks[(size_t) t].trimDb.load(); }    // dB, on the way in
     void setLevel (int t, float v)    { tracks[(size_t) t].level.store (v); }
     float getLevel (int t) const      { return tracks[(size_t) t].level.load(); }
     juce::int64 getLength (int t) const { return tracks[(size_t) t].length.load(); }
@@ -64,12 +70,29 @@ public:
     std::atomic<bool> clickOn { false }, countIn { true };
     std::atomic<double> clickBpm { 120.0 };
     std::atomic<float> clickLevel { 0.5f };
+    // the tape's own character on playback (and in the bounce): wow, flutter and hiss, 0..1
+    std::atomic<float> wow { 0.2f }, flutter { 0.2f }, hiss { 0.1f }, pitch { 0.0f }, saturation { 0.0f };   // pitch in semitones -12..12, saturation 0..1
     std::atomic<float> outPeak[2] { {0.0f}, {0.0f} };   // the app's output, for the master meter (the app's mixer writes it)
     int countInBeat() const { const int b = countInLeft.load(); return b > 0 ? 4 - (int) ((b - 1) / juce::jmax (1.0, framesPerBeat())) : 0; }
 
     // the mix of the four tracks (mutes and levels as set) to a 24-bit WAV, and with stems each track
     // to one of its own beside it; only while stopped (the caller runs it off the message thread)
     bool bounce (const juce::File& mix, bool stems, juce::String& error);
+
+    // tapes as project files: Tapes / <tape> / the .fm1tape file (the caller's metadata: title, the
+    // mixer, as XML), "Tracks 1-4" / Track N.wav (16-bit stereo) for each recorded track, and
+    // "Misc. Project Recordings" for the takes library; only while stopped
+    static constexpr const char* tracksFolderName = "Tracks 1-4";
+    static constexpr const char* miscFolderName = "Misc. Project Recordings";
+    void newTape();
+    bool saveTape (const juce::File&, const juce::String& metaXml, juce::String& error);
+    bool loadTape (const juce::File&, juce::String& metaXml, juce::String& error);
+    bool isDirty() const { return dirty.load(); }
+    bool exportTrack (int t, const juce::File& wav, juce::String& error) const;    // as recorded, 16-bit stereo
+
+    // ping-pong: the tracks in sourceMask (bit per track), through their strips as heard, mixed onto
+    // the target track (replacing it, in its mode); only while stopped. eraseSources frees those lanes.
+    bool bounceDown (int target, int sourceMask, bool eraseSources, juce::String& error);    // recorded or erased since the last save / load
 
 private:
     struct Track
@@ -83,6 +106,8 @@ private:
         std::vector<std::atomic<uint8_t>> view;
         std::atomic<bool> solo { false }, eqChanged { true };
         std::atomic<float> pan { 0.0f };
+        std::atomic<int> mode { stereo };
+        std::atomic<float> trim { 1.0f }, trimDb { 0.0f };
         std::array<std::atomic<float>, 3> eq {};
     };
     // a track's EQ filters (one set for the audio thread, fresh ones for a bounce)
@@ -110,5 +135,22 @@ private:
     double framesPerBeat() const { return rate.load() * 60.0 / juce::jlimit (30.0, 300.0, clickBpm.load()); }
     void clickAt (juce::int64 frame, double fpb, float* const* out, int numOut, int i);
     std::atomic<juce::int64> countInLeft { 0 };
+    std::atomic<bool> dirty { false };
+    std::atomic<double> deviceRate { 48000.0 };
+    int16_t* newChunk();
     double clickPhase = 0, clickFreq = 1000, clickEnv = 0;
+
+    // wow and flutter (a delay swung slowly and quickly, with a little drift), and hiss
+    struct Character
+    {
+        void prepare (double rate);
+        void process (float* l, float* r, int n, float wow, float flutter, float hiss, float pitch, float sat);
+        std::vector<float> buf[2];
+        int w = 0;
+        double sr = 48000, wowPh = 0, flutPh = 0, drift = 0, driftTarget = 0, pitchPh = 0;
+        float hp[2] {}, lp[2] {}, prevIn[2] {};
+        juce::Random rng;
+    };
+    Character character;
+    std::vector<float> mixL, mixR;
 };

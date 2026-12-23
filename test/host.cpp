@@ -357,6 +357,21 @@ static int runTest (int argc, char** argv)
         std::unique_ptr<juce::AudioFormatReader> rd (wav.createReaderFor (new juce::FileInputStream (mix), true));
         check (ok && rd != nullptr && std::abs ((double) rd->lengthInSamples - 188.0 * blk) <= blk && rd->bitsPerSample == 24
                && dir.getChildFile ("mix - track 2.wav").existsAsFile(), "the bounce writes a 24-bit WAV and stems");
+        {
+            // a tape saved as a project folder (Track N.wav beside the .fm1tape) and opened again
+            auto tf = dir.getChildFile ("My tape").getChildFile ("My tape.fm1tape");
+            const auto l0 = tape.getLength (0), l1 = tape.getLength (1);
+            const bool saved = tape.saveTape (tf, "<FM1TAPE title=\"My tape\"/>", err);
+            auto tracksDir = tf.getSiblingFile ("Tracks 1-4");
+            const bool stems = tracksDir.getChildFile ("Track 1.wav").existsAsFile() && tracksDir.getChildFile ("Track 2.wav").existsAsFile() && ! tracksDir.getChildFile ("Track 3.wav").exists()
+                               && tf.getSiblingFile ("Misc. Project Recordings").isDirectory();
+            tape.newTape();
+            const bool cleared = tape.getLongest() == 0;
+            juce::String meta;
+            const bool loaded = tape.loadTape (tf, meta, err);
+            check (saved && stems && cleared && loaded && tape.getLength (0) == l0 && tape.getLength (1) == l1 && meta.contains ("My tape") && ! tape.isDirty(),
+                   "a tape saves as a folder of track WAVs and opens again");
+        }
         dir.deleteRecursively();
 
         // the DAC models and effects run clean and stay finite

@@ -17,9 +17,13 @@ FourTrack::~FourTrack()
 
 void FourTrack::prepare (double sampleRate)
 {
+    if (sampleRate > 0) deviceRate.store (sampleRate);
     if (sampleRate > 0 && getLongest() == 0) rate.store (sampleRate);
     tmpL.assign (16384, 0.0f);
     tmpR.assign (16384, 0.0f);
+    mixL.assign (16384, 0.0f);
+    mixR.assign (16384, 0.0f);
+    character.prepare (sampleRate > 0 ? sampleRate : 48000.0);
     for (auto& t : tracks) t.eqChanged.store (true);
 }
 
@@ -129,6 +133,8 @@ void FourTrack::process (const float* const* a, const float* const* b, float* co
     }
     if (clickOn.load())
         for (int i = 0; i < n; ++i) clickAt (position.load() + i, fpb, out, numOut, i);
+    const bool mixing = n <= (int) mixL.size();
+    if (mixing) { std::fill (mixL.begin(), mixL.begin() + n, 0.0f); std::fill (mixR.begin(), mixR.begin() + n, 0.0f); }
     const bool rec = recording.load();
     const auto pos = position.load();
     for (int ti = 0; ti < numTracks; ++ti)
@@ -139,6 +145,8 @@ void FourTrack::process (const float* const* a, const float* const* b, float* co
         if (writing)
         {
             const int src = t.source.load();
+            const int mode = t.mode.load();
+            const float trimGain = t.trim.load();
             for (int i = 0; i < n; ++i)
             {
                 const auto f = pos + i;
@@ -154,10 +162,16 @@ void FourTrack::process (const float* const* a, const float* const* b, float* co
                 }
                 if (t.used.load() <= c) break;
                 auto* dst = t.chunks[(size_t) c] + (size_t) (f % chunkFrames) * 2;
+                float in[2];
+                for (int ch = 0; ch < 2; ++ch)
+                    in[ch] = (src == fromA ? a[ch][i] : src == fromB ? b[ch][i] : a[ch][i] + b[ch][i]) * trimGain;
+                // mono and paired tracks hold the same signal on both sides, so PAN places them
+                if (mode == mono) in[0] = in[1] = 0.5f * (in[0] + in[1]);
+                else if (mode == leftOnly) in[1] = in[0];
+                else if (mode == rightOnly) in[0] = in[1];
                 for (int ch = 0; ch < 2; ++ch)
                 {
-                    float v = src == fromA ? a[ch][i] : src == fromB ? b[ch][i] : a[ch][i] + b[ch][i];
-                    v = juce::jlimit (-1.0f, 1.0f, v);
+                    float v = juce::jlimit (-1.0f, 1.0f, in[ch]);
                     dst[ch] = (int16_t) juce::roundToInt (v * 32767.0f);
                     pk = juce::jmax (pk, std::abs (v));
                 }
@@ -165,6 +179,7 @@ void FourTrack::process (const float* const* a, const float* const* b, float* co
                 if (vi < t.view.size())
                     t.view[vi].store (juce::jmax (t.view[vi].load(), (uint8_t) juce::jmin (255, (int) (juce::jmax (std::abs (dst[0]), std::abs (dst[1])) / 128))));
                 if (f + 1 > t.length.load()) t.length.store (f + 1);
+                dirty.store (true);
             }
         }
         else if (audible (t) && n <= (int) tmpL.size())
@@ -174,12 +189,22 @@ void FourTrack::process (const float* const* a, const float* const* b, float* co
             renderTrack (t, s, pos, n, tmpL.data(), tmpR.data());
             for (int i = 0; i < n; ++i)
             {
-                if (numOut >= 2) { out[0][i] += tmpL[(size_t) i]; out[1][i] += tmpR[(size_t) i]; }
-                else if (numOut == 1) out[0][i] += 0.5f * (tmpL[(size_t) i] + tmpR[(size_t) i]);
+                mixL[(size_t) i] += tmpL[(size_t) i];
+                mixR[(size_t) i] += tmpR[(size_t) i];
                 pk = juce::jmax (pk, std::abs (tmpL[(size_t) i]), std::abs (tmpR[(size_t) i]));
             }
         }
         t.peak.store (pk);
+    }
+    if (mixing)
+    {
+        // the tape's playback through its transport: wow, flutter, hiss
+        character.process (mixL.data(), mixR.data(), n, wow.load(), flutter.load(), hiss.load(), pitch.load(), saturation.load());
+        for (int i = 0; i < n; ++i)
+        {
+            if (numOut >= 2) { out[0][i] += mixL[(size_t) i]; out[1][i] += mixR[(size_t) i]; }
+            else if (numOut == 1) out[0][i] += 0.5f * (mixL[(size_t) i] + mixR[(size_t) i]);
+        }
     }
     position.store (pos + n);
 }
@@ -214,6 +239,7 @@ bool FourTrack::clearTrack (int ti)
     t.length.store (0);
     for (auto& v : t.view) v.store (0);
     full.store (false);
+    dirty.store (true);
     return true;
 }
 
@@ -246,6 +272,8 @@ bool FourTrack::bounce (const juce::File& mix, bool stems, juce::String& error)
     {
         std::array<Strip, numTracks> fresh;
         for (int ti = 0; ti < numTracks; ++ti) fresh[(size_t) ti].set (tracks[(size_t) ti], rate.load());
+        Character ch;
+        ch.prepare (rate.load());   // fresh heads for the bounce
         if (! write (mix, [&] (juce::int64 at, int n, float* l, float* r)
         {
             for (int ti = 0; ti < numTracks; ++ti)
@@ -254,6 +282,7 @@ bool FourTrack::bounce (const juce::File& mix, bool stems, juce::String& error)
                     renderTrack (tracks[(size_t) ti], fresh[(size_t) ti], at, n, tl.data(), tr.data());
                     for (int i = 0; i < n; ++i) { l[i] += tl[(size_t) i]; r[i] += tr[(size_t) i]; }
                 }
+            ch.process (l, r, n, wow.load(), flutter.load(), hiss.load(), pitch.load(), saturation.load());
         }))
             return false;
     }
@@ -269,4 +298,270 @@ bool FourTrack::bounce (const juce::File& mix, bool stems, juce::String& error)
                 return false;
         }
     return true;
+}
+
+//==============================================================================
+int16_t* FourTrack::newChunk()
+{
+    auto* c = new int16_t[(size_t) chunkFrames * 2]();
+    const juce::ScopedLock sl (allocLock);
+    allChunks.push_back (c);
+    return c;
+}
+
+void FourTrack::newTape()
+{
+    if (playing.load()) return;
+    for (int t = 0; t < numTracks; ++t) clearTrack (t);
+    position.store (0);
+    rate.store (deviceRate.load());
+    dirty.store (false);
+}
+
+bool FourTrack::saveTape (const juce::File& file, const juce::String& metaXml, juce::String& error)
+{
+    // the tape is its folder: the .fm1tape file (the mixer, as XML) and "Track N.wav" for each
+    // recorded track, so the four tracks are there as stems for any other program
+    if (playing.load()) { error = "Stop the tape first."; return false; }
+    auto dir = file.getParentDirectory();
+    if (! dir.createDirectory()) { error = "Could not make " + dir.getFullPathName(); return false; }
+    // every tape has both, even before there's anything in them
+    dir.getChildFile (tracksFolderName).createDirectory();
+    dir.getChildFile (miscFolderName).createDirectory();
+    juce::WavAudioFormat wav;
+    for (int ti = 0; ti < numTracks; ++ti)
+    {
+        auto& t = tracks[(size_t) ti];
+        const auto len = t.length.load();
+        auto wf = dir.getChildFile (tracksFolderName).getChildFile ("Track " + juce::String (ti + 1) + ".wav");
+        if (len == 0) { wf.deleteFile(); continue; }
+        wf.getParentDirectory().createDirectory();
+        juce::TemporaryFile tmp (wf);
+        {
+            std::unique_ptr<juce::OutputStream> os (tmp.getFile().createOutputStream().release());
+            if (os == nullptr) { error = "Could not write " + wf.getFullPathName(); return false; }
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate.load(), 2, 16, {}, 0));
+            if (w == nullptr) { error = "Could not make a WAV writer."; return false; }
+            os.release();
+            juce::AudioBuffer<float> buf (2, 8192);
+            for (juce::int64 at = 0; at < len; at += 8192)
+            {
+                const int n = (int) juce::jmin ((juce::int64) 8192, len - at);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < n; ++i) buf.setSample (ch, i, sample (t, at + i, ch));
+                w->writeFromAudioSampleBuffer (buf, 0, n);
+            }
+        }
+        if (! tmp.overwriteTargetFileWithTemporary()) { error = "Could not write " + wf.getFullPathName(); return false; }
+    }
+    if (! file.replaceWithText (metaXml)) { error = "Could not write " + file.getFullPathName(); return false; }
+    dirty.store (false);
+    return true;
+}
+
+bool FourTrack::loadTape (const juce::File& file, juce::String& metaXml, juce::String& error)
+{
+    if (playing.load()) { error = "Stop the tape first."; return false; }
+    if (! file.existsAsFile()) { error = file.getFileName() + " isn't there."; return false; }
+    newTape();
+    metaXml = file.loadFileAsString();
+    const double outRate = deviceRate.load();
+    juce::WavAudioFormat wav;
+    for (int ti = 0; ti < numTracks; ++ti)
+    {
+        auto wf = file.getSiblingFile (tracksFolderName).getChildFile ("Track " + juce::String (ti + 1) + ".wav");
+        if (! wf.existsAsFile()) wf = file.getSiblingFile ("Track " + juce::String (ti + 1) + ".wav");
+        if (! wf.existsAsFile()) continue;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (wf.createInputStream().release(), true));
+        if (reader == nullptr) continue;
+        // at the device's rate (resampled if the tape was made at another)
+        juce::AudioFormatReaderSource src (reader.get(), false);
+        juce::ResamplingAudioSource rs (&src, false, 2);
+        rs.setResamplingRatio (reader->sampleRate / outRate);
+        rs.prepareToPlay (8192, outRate);
+        const auto outLen = juce::jmin ((juce::int64) maxChunks * chunkFrames, (juce::int64) std::floor ((double) reader->lengthInSamples * outRate / reader->sampleRate));
+        auto& t = tracks[(size_t) ti];
+        juce::AudioBuffer<float> buf (2, 8192);
+        for (juce::int64 at = 0; at < outLen; at += 8192)
+        {
+            const int n = (int) juce::jmin ((juce::int64) 8192, outLen - at);
+            juce::AudioSourceChannelInfo info (&buf, 0, n);
+            buf.clear();
+            rs.getNextAudioBlock (info);
+            if (reader->numChannels == 1) buf.copyFrom (1, 0, buf, 0, 0, n);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto f = at + i;
+                const auto c = (int) (f / chunkFrames);
+                while (t.used.load() <= c) { t.chunks[(size_t) t.used.load()] = newChunk(); t.used.fetch_add (1); }
+                auto* dst = t.chunks[(size_t) c] + (size_t) (f % chunkFrames) * 2;
+                int peak = 0;
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    dst[ch] = (int16_t) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, buf.getSample (ch, i)) * 32767.0f);
+                    peak = juce::jmax (peak, std::abs ((int) dst[ch]));
+                }
+                const auto vi = (size_t) (f / overviewFrames);
+                if (vi < t.view.size()) t.view[vi].store (juce::jmax (t.view[vi].load(), (uint8_t) juce::jmin (255, peak / 128)));
+            }
+        }
+        t.length.store (outLen);
+    }
+    rate.store (outRate);
+    position.store (0);
+    dirty.store (false);
+    return true;
+}
+
+bool FourTrack::bounceDown (int target, int sourceMask, bool eraseSources, juce::String& error)
+{
+    if (playing.load()) { error = "Stop the tape first."; return false; }
+    sourceMask &= ~(1 << target);
+    juce::int64 len = 0;
+    for (int ti = 0; ti < numTracks; ++ti)
+        if ((sourceMask >> ti) & 1) len = juce::jmax (len, tracks[(size_t) ti].length.load());
+    if (len == 0) { error = "Nothing on those tracks to bounce."; return false; }
+    // render first (the target may be one of nothing it reads), then write
+    std::array<Strip, numTracks> fresh;
+    for (int ti = 0; ti < numTracks; ++ti) fresh[(size_t) ti].set (tracks[(size_t) ti], rate.load());
+    std::vector<int16_t> mix ((size_t) len * 2);
+    std::vector<float> l (8192), r (8192), tl (8192), tr (8192);
+    const int mode = tracks[(size_t) target].mode.load();
+    for (juce::int64 at = 0; at < len; at += 8192)
+    {
+        const int n = (int) juce::jmin ((juce::int64) 8192, len - at);
+        std::fill (l.begin(), l.begin() + n, 0.0f);
+        std::fill (r.begin(), r.begin() + n, 0.0f);
+        for (int ti = 0; ti < numTracks; ++ti)
+            if ((sourceMask >> ti) & 1)
+            {
+                renderTrack (tracks[(size_t) ti], fresh[(size_t) ti], at, n, tl.data(), tr.data());
+                for (int i = 0; i < n; ++i) { l[(size_t) i] += tl[(size_t) i]; r[(size_t) i] += tr[(size_t) i]; }
+            }
+        for (int i = 0; i < n; ++i)
+        {
+            float a = l[(size_t) i], b = r[(size_t) i];
+            if (mode == mono) a = b = 0.5f * (a + b);
+            else if (mode == leftOnly) b = a;
+            else if (mode == rightOnly) a = b;
+            mix[(size_t) (at + i) * 2] = (int16_t) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, a) * 32767.0f);
+            mix[(size_t) (at + i) * 2 + 1] = (int16_t) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, b) * 32767.0f);
+        }
+    }
+    clearTrack (target);
+    auto& t = tracks[(size_t) target];
+    for (juce::int64 f = 0; f < len; ++f)
+    {
+        const auto c = (int) (f / chunkFrames);
+        if (c >= maxChunks) break;
+        while (t.used.load() <= c) { t.chunks[(size_t) t.used.load()] = newChunk(); t.used.fetch_add (1); }
+        auto* dst = t.chunks[(size_t) c] + (size_t) (f % chunkFrames) * 2;
+        dst[0] = mix[(size_t) f * 2];
+        dst[1] = mix[(size_t) f * 2 + 1];
+        const auto vi = (size_t) (f / overviewFrames);
+        if (vi < t.view.size())
+            t.view[vi].store (juce::jmax (t.view[vi].load(), (uint8_t) juce::jmin (255, juce::jmax (std::abs ((int) dst[0]), std::abs ((int) dst[1])) / 128)));
+    }
+    t.length.store (juce::jmin (len, (juce::int64) maxChunks * chunkFrames));
+    if (eraseSources)
+        for (int ti = 0; ti < numTracks; ++ti)
+            if ((sourceMask >> ti) & 1) clearTrack (ti);
+    dirty.store (true);
+    return true;
+}
+
+bool FourTrack::exportTrack (int ti, const juce::File& file, juce::String& error) const
+{
+    const auto& t = tracks[(size_t) ti];
+    const auto len = t.length.load();
+    if (len == 0) return true;
+    file.getParentDirectory().createDirectory();
+    std::unique_ptr<juce::OutputStream> os (file.createOutputStream().release());
+    if (os == nullptr) { error = "Could not write " + file.getFullPathName(); return false; }
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate.load(), 2, 16, {}, 0));
+    if (w == nullptr) { error = "Could not make a WAV writer."; return false; }
+    os.release();
+    juce::AudioBuffer<float> buf (2, 8192);
+    for (juce::int64 at = 0; at < len; at += 8192)
+    {
+        const int n = (int) juce::jmin ((juce::int64) 8192, len - at);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < n; ++i) buf.setSample (ch, i, sample (t, at + i, ch));
+        w->writeFromAudioSampleBuffer (buf, 0, n);
+    }
+    return true;
+}
+
+void FourTrack::Character::prepare (double rate)
+{
+    sr = rate;
+    for (auto& b : buf) b.assign (16384, 0.0f);
+    w = 0;
+}
+
+void FourTrack::Character::process (float* l, float* r, int n, float wowAmt, float flutAmt, float hissAmt, float semis, float sat)
+{
+    if (buf[0].empty()) return;
+    float* ch[2] = { l, r };
+    const int size = (int) buf[0].size();
+    const double twoPi = juce::MathConstants<double>::twoPi;
+    // hiss: white noise through a gentle high-pass and low-pass, up to about -42 dB
+    const float hissGain = hissAmt * hissAmt * 0.008f;
+    const float hpA = (float) std::exp (-twoPi * 1800.0 / sr), lpA = (float) std::exp (-twoPi * 9000.0 / sr);
+    for (int i = 0; i < n; ++i)
+    {
+        wowPh += (0.45 + 0.1 * drift) / sr;
+        flutPh += 7.0 / sr;
+        if (wowPh > 1) wowPh -= 1;
+        if (flutPh > 1) flutPh -= 1;
+        if ((i & 255) == 0) driftTarget = rng.nextDouble() * 2.0 - 1.0;
+        drift += (driftTarget - drift) * 0.00002;
+        const double ms = 5.0 + wowAmt * 2.2 * (std::sin (twoPi * wowPh) + 0.35 * drift)
+                              + flutAmt * 0.22 * std::sin (twoPi * flutPh) + flutAmt * 0.06 * std::sin (twoPi * flutPh * 2.7);
+        const float d = (float) (ms * 0.001 * sr);
+        // pitch: two read heads sweeping through a 40 ms window, crossfaded, so the speed
+        // changes without the tape getting longer or shorter
+        const bool shifting = std::abs (semis) > 0.01f;
+        const double win = 0.040 * sr;
+        if (shifting)
+        {
+            pitchPh += (1.0 - std::pow (2.0, semis / 12.0)) / win;
+            pitchPh -= std::floor (pitchPh);
+        }
+        auto tap = [&] (int c, float delay)
+        {
+            float pos = (float) w - delay;
+            while (pos < 0) pos += (float) size;
+            const int i0 = (int) pos % size, i1 = (i0 + 1) % size;
+            const float fr = pos - std::floor (pos);
+            return buf[c][(size_t) i0] * (1 - fr) + buf[c][(size_t) i1] * fr;
+        };
+        const float drive = 1.0f + sat * 6.0f, makeup = (1.0f + sat * 0.8f) / drive;
+        for (int c = 0; c < 2; ++c)
+        {
+            buf[c][(size_t) w] = ch[c][i];
+            float y;
+            if (shifting)
+            {
+                const double pa = pitchPh, pb = std::fmod (pitchPh + 0.5, 1.0);
+                const float ga = (float) std::sin (juce::MathConstants<double>::pi * pa), gb = (float) std::sin (juce::MathConstants<double>::pi * pb);
+                y = tap (c, d + (float) (pa * win)) * ga + tap (c, d + (float) (pb * win)) * gb;
+            }
+            else
+                y = (wowAmt > 0.0f || flutAmt > 0.0f) ? tap (c, d) : ch[c][i];
+            if (sat > 0.001f)
+                y = std::tanh (y * drive) * makeup;     // tape compression and soft clipping
+            if (hissGain > 0.0f)
+            {
+                const float wn = rng.nextFloat() * 2.0f - 1.0f;
+                hp[c] = hpA * (hp[c] + wn - prevIn[c]);
+                prevIn[c] = wn;
+                lp[c] = lp[c] * lpA + hp[c] * (1 - lpA);
+                y += lp[c] * hissGain * 6.0f;
+            }
+            ch[c][i] = y;
+        }
+        w = (w + 1) % size;
+    }
 }

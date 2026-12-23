@@ -15,6 +15,14 @@ public:
 
     std::function<juce::File()> recordingsFolder;    // where bounces go (Settings)
     std::function<double()> externalBpm;              // the BeatStep Pro's tempo when its clock runs, else 0
+    std::function<void (const juce::String&)> onTitleChange;
+    void setTitle (const juce::String& t) { title = t; repaint(); }
+    // tapes: each saved in its own folder under the recordings folder's "Tapes"
+    std::function<void (const juce::File&)> onTapeChange;    // the tape now loaded (or none), for reopening at launch
+    bool openTape (const juce::File& fm1tape);
+    juce::File getTapeFile() const { return tapeFile; }
+    void saveIfDirty() { if (tape.isDirty() && tape.getLongest() > 0) saveTape (tapeFile); }   // on quit: nothing recorded is lost
+    juce::String getTitle() const { return title; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -27,34 +35,67 @@ private:
     void timerCallback() override;
     void bounce (bool stems);
     void drawDeck (juce::Graphics&);
-    void drawReel (juce::Graphics&, juce::Point<float> c, float tapeR, float angle);
+    void drawReel (juce::Graphics&, juce::Point<float> c, float mm, float packR, float angle);
     void drawStrip (juce::Graphics&, int t);
     void drawMeter (juce::Graphics&, juce::Rectangle<float>, float level);
     void drawKey (juce::Graphics&, juce::Rectangle<int>, const juce::String&, bool down, juce::Colour led);
 
     // the deck
-    juce::Rectangle<int> deckArea() const      { return { 20, 16, 1200, 250 }; }
-    juce::Rectangle<int> cassette() const       { return { 44, 40, 520, 202 }; }
-    juce::Rectangle<int> key (int i) const      { return { 610 + i * 104, 150, 96, 84 }; }     // return, stop, play, rec
-    juce::Rectangle<int> clickArea() const      { return { 1036, 46, 76, 30 }; }
-    juce::Rectangle<int> bpmArea() const        { return { 1116, 46, 84, 30 }; }
-    juce::Rectangle<int> bounceArea() const     { return { 1036, 84, 164, 30 }; }
+    juce::Rectangle<int> deckArea() const      { return { 20, 16, 1200, 234 }; }
+    juce::Rectangle<int> cassette() const       { return { 40, 28, 372, 214 }; }                // the well with its door
+    juce::Rectangle<int> counterArea() const    { return { 440, 36, 464, 90 }; }
+    juce::Rectangle<int> key (int i) const      { return { 440 + i * 118, 140, 110, 80 }; }     // return, stop, play, rec
+    juce::Rectangle<int> clickArea() const      { return { 936, 40, 116, 28 }; }
+    juce::Rectangle<int> bpmArea() const        { return { 1058, 40, 140, 28 }; }
+    juce::Rectangle<int> bounceArea() const     { return { 936, 74, 128, 28 }; }
+    juce::Rectangle<int> tapeMenuArea() const   { return { 1070, 74, 128, 28 }; }
 
-    // the strips
-    juce::Rectangle<int> strip (int t) const    { return { 20 + t * 230, 282, 222, 422 }; }
-    juce::Rectangle<int> masterArea() const     { return { 950, 282, 270, 422 }; }
-    juce::Rectangle<int> srcButton (int t, int s) const { auto r = strip (t); return { r.getX() + 52 + s * 50, r.getY() + 12, 46, 24 }; }
-    juce::Rectangle<int> armArea (int t) const  { auto r = strip (t); return { r.getX() + 12, r.getY() + 46, 94, 26 }; }
-    juce::Rectangle<int> muteArea (int t) const { auto r = strip (t); return { r.getX() + 112, r.getY() + 46, 46, 26 }; }
-    juce::Rectangle<int> soloArea (int t) const { auto r = strip (t); return { r.getX() + 164, r.getY() + 46, 46, 26 }; }
-    juce::Rectangle<int> meterArea (int t) const { auto r = strip (t); return { r.getX() + 184, r.getY() + 96, 20, 300 }; }
+    // the strips, laid out like a portastudio's channel: TRIM, the INPUT and MODE switches, EQ, PAN,
+    // REC / MUTE / SOLO and the fader in its well beside the meter
+    juce::Rectangle<int> strip (int t) const    { return { 20 + t * 230, 262, 222, 446 }; }
+    juce::Rectangle<int> masterArea() const     { return { 950, 262, 270, 446 }; }
+    juce::Rectangle<int> srcSlot (int t) const  { auto r = strip (t); return { r.getX() + 76, r.getY() + 100, 126, 18 }; }
+    juce::Rectangle<int> modeSlot (int t) const { auto r = strip (t); return { r.getX() + 76, r.getY() + 146, 126, 18 }; }
+    juce::Rectangle<int> srcButton (int t, int s) const  { auto r = srcSlot (t);  return { r.getX() + s * 42, r.getY() - 18, 42, 38 }; }
+    juce::Rectangle<int> modeButton (int t, int s) const { auto r = modeSlot (t); return { r.getX() + s * 42, r.getY() - 18, 42, 38 }; }
+    juce::Rectangle<int> armArea (int t) const  { auto r = strip (t); return { r.getX() + 112, r.getY() + 184, 98, 22 }; }
+    juce::Rectangle<int> muteArea (int t) const { auto r = strip (t); return { r.getX() + 112, r.getY() + 210, 47, 22 }; }
+    juce::Rectangle<int> soloArea (int t) const { auto r = strip (t); return { r.getX() + 163, r.getY() + 210, 47, 22 }; }
+    juce::Rectangle<int> faderWell (int t) const { auto r = strip (t); return { r.getX() + 108, r.getY() + 240, 106, 198 }; }
+    juce::Rectangle<int> meterArea (int t) const { auto r = strip (t); return { r.getX() + 192, r.getY() + 254, 12, 170 }; }
+    void setMode (int t, int which);    // 0 stereo, 1 mono, 2 the L / R pair with its neighbour
+    void setSource (int t, int s);
+    void drawSwitch (juce::Graphics&, juce::Rectangle<int> slot, const char* const* names, int pos);
+    void drawButton (juce::Graphics&, juce::Rectangle<int>, const juce::String&, bool on, juce::Colour led);
 
     FourTrack& tape;
-    struct Strip { juce::Slider hi, mid, low, pan, vol; };
+    struct Strip { juce::Slider trim, hi, mid, low, pan, vol; };
     std::array<Strip, FourTrack::numTracks> strips;
+    juce::Slider wowKnob, flutterKnob, hissKnob, pitchKnob, satKnob;      // the transport's character, in the master section
     std::unique_ptr<juce::LookAndFeel_V4> knobLook, faderLook;
     float meter[FourTrack::numTracks] {}, master[2] {};
     float reelAngle = 0;
+    juce::Image cassetteImage;
+    juce::Typeface::Ptr marker;
+    juce::String title { "FM-1 native sessions" };
+    juce::TextEditor titleEditor;
+    juce::Rectangle<float> casRect() const;
+    juce::Rectangle<float> titleArea() const;     // the label's writing lines
+    void editTitle();
+    void commitTitle();
+    juce::File tapesFolder() const;
+    juce::String metaXml() const;
+    void applyMeta (const juce::String&);
+    void showTapeMenu();
+    void saveTape (juce::File target);
+    void whenSafe (std::function<void()> then);    // asks first if the tape has unsaved recording
+    juce::File tapeFile;
+    // the takes library: every pass recorded, and whatever is erased or bounced over, as WAVs in the
+    // tape folder's "Misc. Project Recordings"
+    void archive (int t, const juce::String& what);
+    bool wasRecording = false;
+    int recordedMask = 0;
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::String status;
     std::atomic<bool> bouncing { false };
     juce::File lastBounce;

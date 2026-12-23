@@ -163,12 +163,18 @@ public:
         engine.fx[1].fromString (settings->getValue ("fxB"));
         tapePanel.recordingsFolder = [this] { return recordFolder(); };
         tapePanel.externalBpm = [this] { return engine.fm[0]->beatstep->getBpm(); };
+        tapePanel.setTitle (settings->getValue ("tapeTitle", "FM-1 native sessions"));
+        tapePanel.onTitleChange = [this] (const juce::String& t) { settings->setValue ("tapeTitle", t); };
+        tapePanel.onTapeChange = [this] (const juce::File& f) { settings->setValue ("tape", f.getFullPathName()); };
         engine.tape.clickOn = settings->getBoolValue ("click", false);
         engine.tape.countIn = settings->getBoolValue ("countIn", true);
         engine.tape.clickBpm = settings->getDoubleValue ("clickBpm", 120.0);
         addChildComponent (tapePanel);
         auto audio = settings->getXmlValue ("audio");
         engine.start (audio.get());
+        // the tape that was loaded last time (once the device has set the rate)
+        if (auto last = juce::File (settings->getValue ("tape")); settings->getValue ("tape").isNotEmpty() && last.existsAsFile())
+            tapePanel.openTape (last);
         engine.setTwo (two);
         layout();
         setSize (1280, 800);
@@ -177,6 +183,7 @@ public:
 
     ~AppContent() override
     {
+        tapePanel.saveIfDirty();
         save();
         for (int i = 0; i < 2; ++i)
         {

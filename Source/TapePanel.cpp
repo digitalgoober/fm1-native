@@ -1,70 +1,82 @@
 #include "TapePanel.h"
 #include "Theme.h"
+#include "BinaryData.h"
 
 namespace
 {
-    const juce::Colour panel { 0xff232220 }, panel2 { 0xff2e2c29 }, cream { 0xffe9e3d3 }, dim { 0xff8f8a7f };
-    const juce::Colour recRed { 0xffe23b2e }, ledGreen { 0xff52c46a }, ledYellow { 0xffe6c229 }, slot { 0xff0f0e0d };
+    // a portastudio's warm grey, white legends, black knobs and fader caps
+    const juce::Colour panel { 0xff9c988f }, panelHi { 0xffa9a59c }, groove { 0xff7b7770 }, legend { 0xfff8f6f1 };
+    const juce::Colour well { 0xff4e4b46 }, slot { 0xff0e0e0e }, darkText { 0xff2b2926 }, peach { 0xfff2a58c }, pink { 0xffeaa2b4 };
+    const juce::Colour recRed { 0xffe0362a }, ledGreen { 0xff4fd06a }, ledYellow { 0xfff0c838 }, ledOrange { 0xffff7a2e };
+    const juce::Colour cream { 0xffe9e3d3 }, dim { 0xff5e5a54 };
 
-    juce::Font label (float size, bool bold = false) { return Theme::mono (size, bold); }
+    juce::Font label (float size, bool bold = false) { return juce::Font (juce::FontOptions ("Helvetica", size, bold ? juce::Font::bold : juce::Font::plain)).withExtraKerningFactor (0.04f); }
 
-    // cream caps with a dark pointer and an orange arc, for the dark panel
+    // black knob on a skirt, a coloured pointer line, white ticks round it on the panel
     struct DeckKnob : public juce::LookAndFeel_V4
     {
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s) override
         {
-            auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (3.0f);
+            auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
             const float d = juce::jmin (r.getWidth(), r.getHeight());
-            auto c = r.withSizeKeepingCentre (d, d);
-            juce::Path track;
-            track.addCentredArc (c.getCentreX(), c.getCentreY(), d / 2, d / 2, 0, a0, a1, true);
-            g.setColour (juce::Colour (0xff4a4744));
-            g.strokePath (track, juce::PathStrokeType (3.0f));
-            const bool bipolar = s.getMinimum() < 0.0;
-            const float from = bipolar ? (a0 + a1) * 0.5f : a0, to = a0 + pos * (a1 - a0);
-            juce::Path val;
-            val.addCentredArc (c.getCentreX(), c.getCentreY(), d / 2, d / 2, 0, juce::jmin (from, to), juce::jmax (from, to), true);
-            g.setColour (Theme::orange);
-            g.strokePath (val, juce::PathStrokeType (3.0f));
-            auto cap = c.reduced (d * 0.16f);
-            g.setColour (juce::Colours::black.withAlpha (0.5f));
-            g.fillEllipse (cap.translated (0, 2));
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff2eee4), cap.getX(), cap.getY(), juce::Colour (0xffb9b4a8), cap.getRight(), cap.getBottom(), false));
+            const auto c = r.getCentre();
+            const float R = d * 0.5f;
+            g.setColour (legend.withAlpha (0.9f));
+            for (int i = 0; i <= 10; ++i)
+            {
+                const float a = a0 + (a1 - a0) * (float) i / 10.0f;
+                const float r0 = R * 0.84f, r1 = (i == 0 || i == 5 || i == 10) ? R * 1.0f : R * 0.95f;
+                g.drawLine (c.x + r0 * std::sin (a), c.y - r0 * std::cos (a), c.x + r1 * std::sin (a), c.y - r1 * std::cos (a), 1.1f);
+            }
+            // skirt, with a soft shadow under it
+            auto skirt = juce::Rectangle<float> (R * 1.5f, R * 1.5f).withCentre (c);
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillEllipse (skirt.translated (0.8f, 2.5f).expanded (1.0f));
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a3a), skirt.getX(), skirt.getY(), juce::Colour (0xff050505), skirt.getRight(), skirt.getBottom(), false));
+            g.fillEllipse (skirt);
+            // the cap: a little smaller, lit from the top left, a fine knurl round its edge
+            auto cap = skirt.reduced (R * 0.16f).translated (0, -R * 0.06f);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a4a4a), cap.getX(), cap.getY(), juce::Colour (0xff121212), cap.getCentreX(), cap.getBottom(), false));
             g.fillEllipse (cap);
-            const auto cx = c.getCentreX(), cy = c.getCentreY(), rr = d * 0.3f;
-            g.setColour (panel);
-            g.drawLine (cx + rr * 0.3f * std::sin (to), cy - rr * 0.3f * std::cos (to), cx + rr * std::sin (to), cy - rr * std::cos (to), 2.2f);
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            g.drawEllipse (cap.reduced (0.6f), 1.0f);
+            const float to = a0 + pos * (a1 - a0);
+            const juce::Colour pointer = s.getProperties().getWithDefault ("pointer", "white") == juce::var ("peach") ? peach
+                                       : s.getProperties().getWithDefault ("pointer", "white") == juce::var ("pink") ? pink : legend;
+            const auto cc = cap.getCentre();
+            const float pr = cap.getWidth() * 0.5f;
+            g.setColour (pointer);
+            g.drawLine (cc.x + pr * 0.15f * std::sin (to), cc.y - pr * 0.15f * std::cos (to), cc.x + pr * 0.95f * std::sin (to), cc.y - pr * 0.95f * std::cos (to), 2.2f);
         }
     };
 
-    // a long-throw fader: a dark slot with a scale, a silver cap with a line across
+    // the long-throw fader's slot and its ribbed black cap with the line across
     struct DeckFader : public juce::LookAndFeel_V4
     {
-        void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle, juce::Slider& s) override
+        void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle, juce::Slider&) override
         {
-            const float cx = (float) x + (float) w * 0.5f, top = (float) y + 10, bot = (float) (y + h) - 10;
-            g.setColour (dim.withAlpha (0.6f));
-            for (int i = 0; i <= 10; ++i)
-            {
-                const float yy = top + (bot - top) * (float) i / 10.0f;
-                const float len = (i % 5 == 0) ? 12.0f : 7.0f;
-                g.drawLine (cx - 10 - len, yy, cx - 10, yy, 1.0f);
-                g.drawLine (cx + 10, yy, cx + 10 + len, yy, 1.0f);
-            }
-            // unity (0.8 = the default) marked in orange
-            const float unity = bot - (bot - top) * (float) ((0.8 - s.getMinimum()) / (s.getMaximum() - s.getMinimum()));
-            g.setColour (Theme::orange);
-            g.drawLine (cx + 10, unity, cx + 24, unity, 1.6f);
+            const float cx = (float) x + (float) w * 0.5f;
             g.setColour (slot);
-            g.fillRoundedRectangle (cx - 3, top - 4, 6, bot - top + 8, 3);
-            auto cap = juce::Rectangle<float> (40, 22).withCentre ({ cx, pos });
+            g.fillRect (cx - 7.0f, (float) y + 6.0f, 14.0f, (float) h - 12.0f);
+            g.setColour (juce::Colours::black);
+            g.fillRect (cx - 3.0f, (float) y + 8.0f, 6.0f, (float) h - 16.0f);
+            auto cap = juce::Rectangle<float> (36, 46).withCentre ({ cx, pos });
             g.setColour (juce::Colours::black.withAlpha (0.5f));
-            g.fillRoundedRectangle (cap.translated (0, 3), 3);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffeeeeea), 0, cap.getY(), juce::Colour (0xff9d9d98), 0, cap.getBottom(), false));
+            g.fillRoundedRectangle (cap.translated (1, 4), 3);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3c3c3c), 0, cap.getY(), juce::Colour (0xff111111), 0, cap.getBottom(), false));
             g.fillRoundedRectangle (cap, 3);
-            g.setColour (panel);
-            g.fillRect (cap.getX() + 3, cap.getCentreY() - 1, cap.getWidth() - 6, 2.0f);
+            for (int i = 0; i < 4; ++i)
+            {
+                const float yy = cap.getY() + 5.0f + (float) i * 5.0f;
+                g.setColour (juce::Colours::black);
+                g.fillRect (cap.getX() + 2, yy, cap.getWidth() - 4, 1.5f);
+                g.setColour (juce::Colours::white.withAlpha (0.12f));
+                g.fillRect (cap.getX() + 2, yy + 1.5f, cap.getWidth() - 4, 1.0f);
+            }
+            g.setColour (peach);
+            g.fillRect (cap.getX() + 1, cap.getCentreY() + 4.0f, cap.getWidth() - 2, 2.2f);
         }
+        int getSliderThumbRadius (juce::Slider&) override { return 23; }
     };
 }
 
@@ -87,12 +99,51 @@ TapePanel::TapePanel (FourTrack& t) : tape (t)
             s.onValueChange = [&s, set] { set (s.getValue()); };
             addAndMakeVisible (s);
         };
+        setup (k.trim, -12, 12, tape.getTrim (i), 0, "TRIM: level into the tape", [this, i] (double v) { tape.setTrim (i, (float) v); }, false);
+        k.trim.getProperties().set ("pointer", "pink");
+        for (auto* eq : { &k.hi, &k.mid, &k.low }) eq->getProperties().set ("pointer", "peach");
         setup (k.hi,  -12, 12, tape.getEq (i, FourTrack::high), 0, "HI (5 kHz)",   [this, i] (double v) { tape.setEq (i, FourTrack::high, (float) v); }, false);
         setup (k.mid, -12, 12, tape.getEq (i, FourTrack::mid),  0, "MID (1.2 kHz)", [this, i] (double v) { tape.setEq (i, FourTrack::mid, (float) v); }, false);
         setup (k.low, -12, 12, tape.getEq (i, FourTrack::low),  0, "LOW (200 Hz)",  [this, i] (double v) { tape.setEq (i, FourTrack::low, (float) v); }, false);
         setup (k.pan, -1, 1, tape.getPan (i), 0, "PAN", [this, i] (double v) { tape.setPan (i, (float) v); }, false);
         setup (k.vol, 0, 1.25, tape.getLevel (i), 0.8, "LEVEL", [this, i] (double v) { tape.setLevel (i, (float) v); }, true);
     }
+    auto transport = [this] (juce::Slider& sl, std::atomic<float>& v, double def, const char* tip, double lo = 0.0, double hi = 1.0)
+    {
+        sl.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        sl.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+        sl.setRange (lo, hi, 0.0);
+        sl.setValue (v.load(), juce::dontSendNotification);
+        sl.setDoubleClickReturnValue (true, def);
+        sl.setTooltip (tip);
+        sl.setLookAndFeel (knobLook.get());
+        sl.getProperties().set ("pointer", "peach");
+        sl.onValueChange = [&sl, &v] { v = (float) sl.getValue(); };
+        addAndMakeVisible (sl);
+    };
+    transport (wowKnob, tape.wow, 0.2, "WOW: slow pitch drift of the tape");
+    transport (flutterKnob, tape.flutter, 0.2, "FLUTTER: fast pitch wobble");
+    transport (hissKnob, tape.hiss, 0.1, "HISS: tape noise while it plays");
+    transport (pitchKnob, tape.pitch, 0.0, "PITCH: tape speed, -12 to +12 semitones (double-click for 0)", -12.0, 12.0);
+    transport (satKnob, tape.saturation, 0.0, "SATURATION: drive the tape for warmth and soft clipping");
+    pitchKnob.onDragEnd = [this] { if (std::abs (pitchKnob.getValue()) < 0.35) pitchKnob.setValue (0.0); };
+    cassetteImage = juce::ImageCache::getFromMemory (BinaryData::cassette_png, BinaryData::cassette_pngSize);
+    marker = juce::Typeface::createSystemTypefaceFor (BinaryData::NothingYouCouldDo_ttf, BinaryData::NothingYouCouldDo_ttfSize);
+    // the title, written on the label: click it to change it
+    titleEditor.setMultiLine (false);
+    titleEditor.setInputRestrictions (40);
+    titleEditor.setJustification (juce::Justification::centredLeft);
+    titleEditor.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xffece6d6));
+    titleEditor.setColour (juce::TextEditor::textColourId, juce::Colour (0xff1c2860));
+    titleEditor.setColour (juce::TextEditor::outlineColourId, Theme::orange);
+    titleEditor.setColour (juce::TextEditor::focusedOutlineColourId, Theme::orange);
+    titleEditor.setColour (juce::TextEditor::highlightColourId, Theme::orange.withAlpha (0.35f));
+    titleEditor.setColour (juce::CaretComponent::caretColourId, juce::Colour (0xff1c2860));
+    titleEditor.setTextToShowWhenEmpty ("write a title", juce::Colour (0x801c2860));
+    titleEditor.onReturnKey = [this] { commitTitle(); };
+    titleEditor.onFocusLost = [this] { commitTitle(); };
+    titleEditor.onEscapeKey = [this] { titleEditor.setText (title, false); commitTitle(); };
+    addChildComponent (titleEditor);
     setSize (baseW, baseH);
     startTimerHz (30);
 }
@@ -100,8 +151,9 @@ TapePanel::TapePanel (FourTrack& t) : tape (t)
 TapePanel::~TapePanel()
 {
     for (auto& k : strips)
-        for (auto* s : { &k.hi, &k.mid, &k.low, &k.pan, &k.vol })
+        for (auto* s : { &k.trim, &k.hi, &k.mid, &k.low, &k.pan, &k.vol })
             s->setLookAndFeel (nullptr);
+    for (auto* s : { &wowKnob, &flutterKnob, &hissKnob, &pitchKnob, &satKnob }) s->setLookAndFeel (nullptr);
 }
 
 void TapePanel::resized()
@@ -110,14 +162,21 @@ void TapePanel::resized()
     {
         auto s = strip (t);
         auto& k = strips[(size_t) t];
-        int y = s.getY() + 108;
+        k.trim.setBounds (s.getX() + 14, s.getY() + 24, 50, 50);
+        int y = s.getY() + 194;
         for (auto* sl : { &k.hi, &k.mid, &k.low, &k.pan })
         {
-            sl->setBounds (s.getX() + 26, y, 50, 50);
-            y += 74;
+            sl->setBounds (s.getX() + 28, y, 46, 46);
+            y += 63;
         }
-        k.vol.setBounds (s.getX() + 112, s.getY() + 90, 64, 312);
+        auto fw = faderWell (t);
+        k.vol.setBounds (fw.getX() + 30, fw.getY() + 6, 44, fw.getHeight() - 12);
     }
+    auto m = masterArea();
+    // two columns: WOW / FLUTTER, PITCH / SATURATION, HISS
+    juce::Slider* order[] = { &wowKnob, &flutterKnob, &pitchKnob, &satKnob, &hissKnob };
+    for (int i = 0; i < 5; ++i)
+        order[i]->setBounds (m.getX() + 146 + (i % 2) * 60, m.getY() + 196 + (i / 2) * 66, 40, 40);
 }
 
 void TapePanel::timerCallback()
@@ -130,192 +189,374 @@ void TapePanel::timerCallback()
     for (int c = 0; c < 2; ++c)
         master[c] = juce::jmax (tape.outPeak[c].exchange (0.0f), master[c] * 0.86f);
     if (tape.isPlaying() && tape.countInBeat() == 0) reelAngle += 0.11f;
+    // a pass just recorded: into the takes library
+    const bool rec = tape.isRecording();
+    if (rec)
+        for (int t = 0; t < FourTrack::numTracks; ++t)
+            if (tape.isArmed (t)) recordedMask |= 1 << t;
+    if (wasRecording && ! rec)
+    {
+        for (int t = 0; t < FourTrack::numTracks; ++t)
+            if ((recordedMask >> t) & 1) archive (t, "take");
+        recordedMask = 0;
+    }
+    wasRecording = rec;
     if (isShowing()) repaint();
 }
 
 //==============================================================================
 void TapePanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff151413));
+    // the whole console in warm grey, the channels set in with a groove between them
+    g.fillAll (juce::Colour (0xff3a3835));
+    auto all = getLocalBounds().toFloat().reduced (8);
+    g.setGradientFill (juce::ColourGradient (panelHi, 0, all.getY(), panel, 0, all.getBottom(), false));
+    g.fillRoundedRectangle (all, 14);
     drawDeck (g);
     for (int t = 0; t < FourTrack::numTracks; ++t) drawStrip (g, t);
 
-    // master: the stereo output, and the deck's messages
+    // master: the stereo output, the tracks' lengths and the deck's messages
     auto m = masterArea().toFloat();
-    g.setColour (panel);
-    g.fillRoundedRectangle (m, 10);
-    g.setColour (cream);
-    g.setFont (label (13, true));
-    g.drawText ("MASTER", m.getX() + 16, m.getY() + 12, 120, 20, juce::Justification::left);
-    g.setColour (dim);
+    g.setColour (groove);
+    g.fillRect (m.getX() - 6, m.getY(), 2.0f, m.getHeight());
+    g.setColour (legend.withAlpha (0.5f));
+    g.fillRect (m.getX() - 4, m.getY(), 1.0f, m.getHeight());
+    g.setColour (legend);
+    g.setFont (label (15, true));
+    g.drawText ("MASTER", (int) m.getX() + 12, (int) m.getY() + 6, 120, 20, juce::Justification::left);
+    g.setFont (label (10, true));
+    g.drawText ("L", (int) m.getX() + 52, (int) m.getY() + 36, 20, 12, juce::Justification::centred);
+    g.drawText ("R", (int) m.getX() + 92, (int) m.getY() + 36, 20, 12, juce::Justification::centred);
+    auto mw = juce::Rectangle<float> (m.getX() + 40, m.getY() + 50, 84, 360);
+    g.setColour (well);
+    g.fillRoundedRectangle (mw, 4);
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.drawRoundedRectangle (mw, 4, 1.2f);
+    drawMeter (g, { m.getX() + 54, m.getY() + 64, 14, 332 }, master[0]);
+    drawMeter (g, { m.getX() + 96, m.getY() + 64, 14, 332 }, master[1]);
+    g.setColour (legend);
     g.setFont (label (10));
-    g.drawText ("OUT  L      R", m.getX() + 16, m.getY() + 40, 140, 14, juce::Justification::left);
-    drawMeter (g, { m.getX() + 52, m.getY() + 64, 20, 330 }, master[0]);
-    drawMeter (g, { m.getX() + 92, m.getY() + 64, 20, 330 }, master[1]);
-    g.setColour (dim);
     for (auto [db, txt] : { std::pair<float, const char*> { 0.0f, "0" }, { -6.0f, "-6" }, { -12.0f, "-12" }, { -24.0f, "-24" }, { -48.0f, "-48" } })
     {
-        const float y = m.getY() + 64 + 330 * (1.0f - juce::jmap (db, -48.0f, 3.0f, 0.0f, 1.0f));
-        g.drawText (txt, (int) m.getX() + 8, (int) y - 6, 38, 12, juce::Justification::right);
+        const float y = m.getY() + 64 + 332 * (1.0f - juce::jmap (db, -48.0f, 3.0f, 0.0f, 1.0f));
+        g.drawText (txt, (int) m.getX() + 4, (int) y - 6, 32, 12, juce::Justification::right);
     }
-    g.setColour (cream);
-    g.setFont (label (11, true));
-    g.drawText ("TRACKS", m.getX() + 136, m.getY() + 64, 120, 14, juce::Justification::left);
-    g.setFont (label (10));
+    g.setFont (label (12, true));
+    g.drawText ("TRACKS", (int) m.getX() + 138, (int) m.getY() + 50, 120, 14, juce::Justification::left);
+    g.setFont (label (11));
     const double rate = tape.getRate();
+    const char* modeNames[] = { "ST", "MONO", "L", "R" };
     for (int t = 0; t < FourTrack::numTracks; ++t)
     {
         const double secs = (double) tape.getLength (t) / rate;
-        g.setColour (tape.getLength (t) > 0 ? cream : dim);
-        g.drawText (juce::String (t + 1) + "  " + (tape.getLength (t) > 0 ? juce::String ((int) secs / 60).paddedLeft ('0', 2) + ":" + juce::String ((int) secs % 60).paddedLeft ('0', 2) : juce::String ("--:--")),
-                    (int) m.getX() + 136, (int) m.getY() + 84 + t * 18, 120, 14, juce::Justification::left);
+        g.setColour (tape.getLength (t) > 0 ? legend : legend.withAlpha (0.8f));
+        g.drawText (juce::String (t + 1) + "  " + (tape.getLength (t) > 0 ? juce::String ((int) secs / 60).paddedLeft ('0', 2) + ":" + juce::String ((int) secs % 60).paddedLeft ('0', 2) : juce::String ("--:--"))
+                        + "  " + modeNames[juce::jlimit (0, 3, tape.getMode (t))],
+                    (int) m.getX() + 138, (int) m.getY() + 70 + t * 18, 130, 14, juce::Justification::left);
     }
-    g.setColour (dim);
+    // the transport's character
+    g.setColour (legend.withAlpha (0.85f));
+    g.fillRect (juce::Rectangle<float> (m.getX() + 136.0f, m.getY() + 158.0f, 124.0f, 1.0f));
+    g.setColour (legend);
+    g.setFont (label (12, true));
+    g.drawText ("TAPE", (int) m.getX() + 138, (int) m.getY() + 164, 120, 14, juce::Justification::left);
+    const char* tn[] = { "WOW", "FLUTTER", "PITCH", "SAT", "HISS" };
+    int ti = 0;
+    for (auto* sl : { &wowKnob, &flutterKnob, &pitchKnob, &satKnob, &hissKnob })
+    {
+        g.setFont (label (10, true));
+        g.drawText (tn[ti], sl->getX() - 10, sl->getY() - 12, 60, 12, juce::Justification::centred);
+        g.setFont (label (8.5f, true));
+        const bool bip = sl == &pitchKnob;
+        g.drawText (bip ? "-" : "0", sl->getX() - 7, sl->getBottom() - 5, 12, 10, juce::Justification::centred);
+        g.drawText (bip ? "+" : "10", sl->getRight() - 5, sl->getBottom() - 5, 14, 10, juce::Justification::centred);
+        ++ti;
+    }
+    if (std::abs (tape.pitch.load()) > 0.01f)
+    {
+        g.setFont (label (9, true));
+        g.drawText (juce::String (tape.pitch.load(), 1) + " ST", pitchKnob.getX() - 10, pitchKnob.getBottom() + 4, 60, 10, juce::Justification::centred);
+    }
+    g.setColour (darkText);
+    g.setFont (label (10, true));
+    g.drawFittedText (tape.isFull() ? juce::String ("TAPE FULL") : status, (int) m.getX() + 138, (int) m.getY() + 386, 124, 26, juce::Justification::topLeft, 2);
     g.setFont (label (9));
-    g.drawFittedText (tape.isFull() ? juce::String ("TAPE FULL") : status, (int) m.getX() + 136, (int) m.getY() + 170, 120, 120, juce::Justification::topLeft, 10);
-    g.drawFittedText ("RIGHT-CLICK A STRIP TO ERASE ITS TRACK", (int) m.getX() + 136, (int) m.getBottom() - 54, 120, 40, juce::Justification::bottomLeft, 3);
+    g.drawFittedText ("RIGHT-CLICK A CHANNEL TO BOUNCE OTHER TRACKS ONTO IT, OR TO ERASE IT", (int) m.getX() + 138, (int) m.getBottom() - 32, 124, 28, juce::Justification::bottomLeft, 3);
 }
 
 void TapePanel::drawDeck (juce::Graphics& g)
 {
     auto d = deckArea().toFloat();
-    g.setGradientFill (juce::ColourGradient (panel2, 0, d.getY(), panel, 0, d.getBottom(), false));
-    g.fillRoundedRectangle (d, 12);
-    g.setColour (juce::Colours::white.withAlpha (0.06f));
-    g.drawRoundedRectangle (d.reduced (0.5f), 12, 1);
-    g.setColour (dim);
-    g.setFont (label (10, true));
-    g.drawText ("4-TRACK CASSETTE RECORDER", (int) d.getX() + 24, (int) d.getY() + 6, 300, 16, juce::Justification::left);
+    g.setColour (juce::Colours::black.withAlpha (0.12f));
+    g.fillRect (d.getX(), d.getBottom() + 2, d.getWidth(), 2.0f);
+    g.setColour (legend.withAlpha (0.6f));
+    g.fillRect (d.getX(), d.getBottom() + 4, d.getWidth(), 1.0f);
+    g.setColour (legend);
+    g.setFont (label (11, true));
+    g.drawText ("4 TRACK  CASSETTE  RECORDER", (int) d.getX() + 22, (int) d.getY() - 4, 300, 14, juce::Justification::left);
 
-    // the cassette window: smoked glass, a cassette inside with its label and two reels
+    // the cassette well: a dark recess, the cassette in it (tape packs and hubs under the shell's
+    // see-through window), and the smoked glass door over it
     auto w = cassette().toFloat();
-    g.setColour (slot);
+    g.setColour (juce::Colour (0xff0b0a09));
     g.fillRoundedRectangle (w, 10);
-    auto shell = w.reduced (14, 12);
-    g.setColour (juce::Colour (0xff3a3835));
-    g.fillRoundedRectangle (shell, 8);
-    auto lab = shell.reduced (16, 10).withHeight (30);
-    g.setColour (cream);
-    g.fillRoundedRectangle (lab, 3);
-    g.setColour (Theme::orange);
-    g.fillRect (lab.getX(), lab.getBottom() - 8, lab.getWidth(), 4.0f);
-    g.setColour (panel);
-    g.setFont (label (12, true));
-    g.drawText ("FM-1 NATIVE", lab.reduced (10, 4), juce::Justification::topLeft);
-    g.setFont (label (10));
-    g.drawText ("SIDE A   4 TRACKS", lab.reduced (10, 4), juce::Justification::topRight);
-
+    {
+        juce::ColourGradient in (juce::Colours::black.withAlpha (0.8f), 0, w.getY(), juce::Colours::transparentBlack, 0, w.getY() + 18, false);
+        g.setGradientFill (in);
+        g.fillRoundedRectangle (w, 10);
+    }
+    auto cas = casRect();
+    const float mm = cas.getWidth() / 100.4f;
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.fillRoundedRectangle (cas.translated (0, 4).expanded (1), 3.2f * mm);
     const double rate = tape.getRate();
     const double side = rate * 60.0 * 10.0;     // the reels look full at ten minutes
     const float f = (float) juce::jlimit (0.0, 1.0, (double) tape.getPosition() / side);
-    const juce::Point<float> l { shell.getX() + 128, shell.getY() + 104 }, r { shell.getRight() - 128, shell.getY() + 104 };
-    const float lr = 24 + 34 * (1 - f), rr = 24 + 34 * f;
-    // the tape between them, over the head at the bottom
-    g.setColour (juce::Colour (0xff4a2c1c));
-    const float headY = shell.getBottom() - 10;
-    g.drawLine (l.x - lr * 0.2f, l.y + lr, shell.getCentreX() - 40, headY, 2.0f);
-    g.drawLine (shell.getCentreX() - 40, headY, shell.getCentreX() + 40, headY, 2.0f);
-    g.drawLine (shell.getCentreX() + 40, headY, r.x + rr * 0.2f, r.y + rr, 2.0f);
-    drawReel (g, l, lr, reelAngle);
-    drawReel (g, r, rr, reelAngle + 0.5f);
-    // the window between the reels
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.fillRoundedRectangle (juce::Rectangle<float> (120, 40).withCentre ({ shell.getCentreX(), l.y }), 6);
-    g.setColour (juce::Colours::white.withAlpha (0.08f));
-    g.drawRoundedRectangle (juce::Rectangle<float> (120, 40).withCentre ({ shell.getCentreX(), l.y }), 6, 1);
+    // tape packs keep their area: the supply side shrinks as the take-up side grows
+    auto pack = [] (float frac) { constexpr float rh = 10.8f, rmax = 20.6f; return std::sqrt (rh * rh + (rmax * rmax - rh * rh) * frac); };
+    const juce::Point<float> l { cas.getX() + (50.2f - 21.25f) * mm, cas.getY() + 26.0f * mm }, r { cas.getX() + (50.2f + 21.25f) * mm, cas.getY() + 26.0f * mm };
+    drawReel (g, l, mm, pack (1.0f - f), reelAngle);
+    drawReel (g, r, mm, pack (f), reelAngle * (pack (1.0f - f) / pack (f)) + 0.4f);
+    if (cassetteImage.isValid())
+    {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (cassetteImage, cas);
+    }
+    if (! titleEditor.isVisible() && marker != nullptr)
+    {
+        // the title in ballpoint, a little askew, shrunk to fit the lines
+        auto ta = titleArea();
+        juce::Font pen (juce::FontOptions (marker).withHeight (7.4f * mm));
+        while (pen.getHeight() > 3.4f * mm && juce::GlyphArrangement::getStringWidth (pen, title) > ta.getWidth())
+            pen = pen.withHeight (pen.getHeight() - 0.5f);
+        g.saveState();
+        g.addTransform (juce::AffineTransform::rotation (-0.02f, ta.getX(), ta.getBottom()));
+        g.setColour (juce::Colour (0xf0182a7a));
+        g.setFont (pen);
+        g.drawText (title.isEmpty() ? juce::String ("click to write a title") : title, ta, juce::Justification::bottomLeft, true);
+        g.restoreState();
+    }
+    {
+        // the door: smoked glass with a soft reflection across it
+        g.setColour (juce::Colour (0x22a0b0c0));
+        g.fillRoundedRectangle (w, 10);
+        juce::Path streak;
+        streak.startNewSubPath (w.getX() + w.getWidth() * 0.18f, w.getY());
+        streak.lineTo (w.getX() + w.getWidth() * 0.40f, w.getY());
+        streak.lineTo (w.getX() + w.getWidth() * 0.16f, w.getBottom());
+        streak.lineTo (w.getX() - w.getWidth() * 0.06f, w.getBottom());
+        streak.closeSubPath();
+        g.saveState();
+        g.reduceClipRegion (juce::Path ([&] { juce::Path pp; pp.addRoundedRectangle (w, 10); return pp; }()));
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.07f), w.getX(), w.getY(), juce::Colours::white.withAlpha (0.0f), w.getX(), w.getBottom(), false));
+        g.fillPath (streak);
+        g.restoreState();
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.drawRoundedRectangle (w.reduced (1), 9, 1.2f);
+        g.setColour (juce::Colours::black);
+        g.drawRoundedRectangle (w.expanded (1.5f), 11, 2.0f);
+    }
 
-    // counter, with the REC and PLAY lamps
-    auto c = juce::Rectangle<float> (610, 40, 400, 96);
+    // counter window, with the REC / PLAY / CLICK lamps
+    auto c = counterArea().toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.3f));
+    g.fillRoundedRectangle (c.translated (0, 2).expanded (2), 6);
     g.setColour (slot);
-    g.fillRoundedRectangle (c, 8);
+    g.fillRoundedRectangle (c, 5);
     const double secs = tape.getSeconds();
     juce::String text;
     if (const int ci = tape.countInBeat(); ci > 0) text = "COUNT " + juce::String (ci);
     else text = juce::String ((int) secs / 60).paddedLeft ('0', 2) + ":" + juce::String (std::fmod (secs, 60.0), 1).paddedLeft ('0', 4);
-    g.setColour (tape.isRecording() ? recRed : Theme::orange);
-    g.setFont (label (44, true));
+    g.setColour (tape.isRecording() ? recRed : ledOrange);
+    g.setFont (Theme::mono (42, true));
     g.drawText (text, c.reduced (22, 0).withTrimmedBottom (14), juce::Justification::centredLeft);
     auto lamp = [&] (float x, const char* name, bool on, juce::Colour col)
     {
         g.setColour (on ? col : col.withAlpha (0.18f));
-        g.fillEllipse (x, c.getBottom() - 22, 10, 10);
-        g.setColour (dim);
+        g.fillEllipse (x, c.getBottom() - 20, 9, 9);
+        g.setColour (legend.withAlpha (0.7f));
         g.setFont (label (9, true));
-        g.drawText (name, (int) x + 14, (int) c.getBottom() - 24, 60, 14, juce::Justification::left);
+        g.drawText (name, (int) x + 13, (int) c.getBottom() - 22, 60, 13, juce::Justification::left);
     };
     lamp (c.getX() + 22, "REC", tape.isRecording(), recRed);
     lamp (c.getX() + 92, "PLAY", tape.isPlaying(), ledGreen);
     lamp (c.getX() + 166, "CLICK", tape.clickOn.load(), ledYellow);
 
     // the transport keys
-    const char* names[] = { "<< REWIND", "STOP", "PLAY", "REC" };
+    const char* names[] = { "REW", "STOP", "PLAY", "REC" };
     for (int i = 0; i < 4; ++i)
     {
         const bool down = keyHeld == i || (i == 2 && tape.isPlaying() && ! tape.isRecording()) || (i == 3 && tape.isRecording());
         drawKey (g, key (i), names[i], down, i == 3 ? recRed : i == 2 ? ledGreen : juce::Colours::transparentBlack);
     }
 
-    // click, tempo and bounce
-    auto box = [&] (juce::Rectangle<int> r, const juce::String& t, bool on, juce::Colour fill)
-    {
-        g.setColour (on ? fill : panel2.brighter (0.15f));
-        g.fillRoundedRectangle (r.toFloat(), 4);
-        g.setColour (on ? panel : cream);
-        g.setFont (label (11, true));
-        g.drawText (t, r, juce::Justification::centred);
-    };
-    box (clickArea(), "CLICK", tape.clickOn.load(), ledYellow);
+    // click, tempo, bounce and the tape menu
     const bool bsp = followBsp && externalBpm && externalBpm() > 0.0;
-    box (bpmArea(), juce::String (tape.clickBpm.load(), 1) + (bsp ? " BSP" : " BPM"), false, cream);
-    box (bounceArea(), bouncing.load() ? "BOUNCING..." : "BOUNCE TO WAV", ! bouncing.load(), Theme::orange);
-    g.setColour (dim);
-    g.setFont (label (9));
-    g.drawFittedText ("DRAG THE TEMPO. RIGHT-CLICK CLICK FOR COUNT-IN AND VOLUME.", 1036, 122, 164, 28, juce::Justification::topLeft, 3);
+    drawButton (g, clickArea(), "CLICK", tape.clickOn.load(), ledYellow);
+    drawButton (g, bpmArea(), juce::String (tape.clickBpm.load(), 1) + (bsp ? " BSP" : " BPM"), false, juce::Colours::transparentBlack);
+    drawButton (g, bounceArea(), bouncing.load() ? "BOUNCING" : "BOUNCE WAV", bouncing.load(), ledOrange);
+    drawButton (g, tapeMenuArea(), "TAPE", false, juce::Colours::transparentBlack);
+    g.setColour (legend);
+    g.setFont (label (12, true));
+    const auto tapeName = tapeFile == juce::File() ? juce::String ("NEW TAPE (NOT SAVED)") : tapeFile.getFileNameWithoutExtension().toUpperCase();
+    g.drawFittedText ("TAPE: " + tapeName + (tape.isDirty() ? " *" : ""), 936, 112, 262, 16, juce::Justification::left, 1);
+    g.setColour (darkText);
+    g.setFont (label (10));
+    g.drawFittedText ("Click the label to write a title. Drag the tempo; right-click CLICK for count-in and volume.", 936, 134, 262, 40, juce::Justification::topLeft, 3);
 }
 
-void TapePanel::drawReel (juce::Graphics& g, juce::Point<float> c, float tapeR, float angle)
+juce::Rectangle<float> TapePanel::casRect() const
 {
-    g.setColour (juce::Colour (0xff3b2418));                   // the tape wound on it
-    g.fillEllipse (juce::Rectangle<float> (tapeR * 2, tapeR * 2).withCentre (c));
-    g.setColour (juce::Colour (0xff5a3a28).withAlpha (0.6f));
-    g.drawEllipse (juce::Rectangle<float> (tapeR * 2 - 6, tapeR * 2 - 6).withCentre (c), 1.0f);
-    g.setColour (cream);                                         // the hub with its teeth
-    g.fillEllipse (juce::Rectangle<float> (40, 40).withCentre (c));
-    g.setColour (slot);
-    g.fillEllipse (juce::Rectangle<float> (22, 22).withCentre (c));
+    const float cw = 318.0f, ch = cw * 63.8f / 100.4f;
+    return juce::Rectangle<float> (cw, ch).withCentre (cassette().toFloat().getCentre().translated (0, 2));
+}
+
+juce::Rectangle<float> TapePanel::titleArea() const
+{
+    auto cas = casRect();
+    const float mm = cas.getWidth() / 100.4f;
+    return { cas.getX() + 17.0f * mm, cas.getY() + 6.4f * mm, 74.0f * mm, 7.6f * mm };
+}
+
+void TapePanel::editTitle()
+{
+    auto ta = titleArea();
+    titleEditor.setFont (juce::FontOptions (marker).withHeight (ta.getHeight() * 0.8f));
+    titleEditor.setBounds (ta.expanded (4, 3).toNearestInt());
+    titleEditor.setText (title, false);
+    titleEditor.setVisible (true);
+    titleEditor.grabKeyboardFocus();
+    titleEditor.selectAll();
+    repaint();
+}
+
+void TapePanel::commitTitle()
+{
+    if (! titleEditor.isVisible()) return;
+    titleEditor.setVisible (false);
+    title = titleEditor.getText().trim();
+    if (onTitleChange) onTitleChange (title);
+    repaint();
+}
+
+void TapePanel::drawReel (juce::Graphics& g, juce::Point<float> c, float mm, float packR, float angle)
+{
+    // the tape pack: dark oxide brown, faint winding rings, a soft sheen, a crisp edge
+    const float R = packR * mm;
+    auto disc = [&] (float rad) { return juce::Rectangle<float> (rad * 2, rad * 2).withCentre (c); };
+    g.setColour (juce::Colour (0xff3a2417));
+    g.fillEllipse (disc (R));
+    juce::Random rings (7);
+    for (float rr = 11.2f * mm; rr < R - 0.5f; rr += 0.9f + rings.nextFloat() * 1.6f)
+    {
+        g.setColour ((rings.nextBool() ? juce::Colour (0xff5a3a26) : juce::Colour (0xff22140c)).withAlpha (0.35f + rings.nextFloat() * 0.3f));
+        g.drawEllipse (disc (rr), 0.6f);
+    }
+    juce::ColourGradient sheen (juce::Colours::white.withAlpha (0.16f), c.x - R * 0.45f, c.y - R * 0.55f, juce::Colours::transparentWhite, c.x + R * 0.3f, c.y + R * 0.4f, true);
+    g.setGradientFill (sheen);
+    g.fillEllipse (disc (R));
+    g.setColour (juce::Colour (0xff6b4a33).withAlpha (0.8f));
+    g.drawEllipse (disc (R - 0.4f), 0.8f);
+
+    // the hub: off-white plastic with a dark centre and six teeth, turning
+    g.setColour (juce::Colour (0xffd8d3c8));
+    g.fillEllipse (disc (10.8f * mm));
+    g.setColour (juce::Colour (0xffb6b0a3));
+    g.drawEllipse (disc (10.8f * mm - 0.5f), 1.0f);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff4f1ea), c.x - 4 * mm, c.y - 4 * mm, juce::Colour (0xffbdb7ab), c.x + 5 * mm, c.y + 5 * mm, false));
+    g.fillEllipse (disc (5.8f * mm));
+    g.setColour (juce::Colour (0xff1a1816));
+    g.fillEllipse (disc (3.9f * mm));
     juce::Path teeth;
     for (int i = 0; i < 6; ++i)
-        teeth.addRectangle (-2.0f, -11.0f, 4.0f, 5.0f), teeth.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::twoPi / 6));
-    g.setColour (cream);
+    {
+        juce::Path t;
+        t.addRoundedRectangle (-0.75f * mm, -3.95f * mm, 1.5f * mm, 1.5f * mm, 0.3f * mm);
+        teeth.addPath (t, juce::AffineTransform::rotation ((float) i * juce::MathConstants<float>::twoPi / 6.0f));
+    }
+    g.setColour (juce::Colour (0xffe8e4da));
     g.fillPath (teeth, juce::AffineTransform::rotation (angle).translated (c));
+    // three spoke windows in the hub, so the turning shows
+    for (int i = 0; i < 3; ++i)
+    {
+        const float a = angle + (float) i * juce::MathConstants<float>::twoPi / 3.0f;
+        const auto pc = c + juce::Point<float> (std::sin (a), -std::cos (a)) * (8.3f * mm);
+        g.setColour (juce::Colour (0xff3a2417).withAlpha (0.85f));
+        g.fillEllipse (juce::Rectangle<float> (2.6f * mm, 2.6f * mm).withCentre (pc));
+    }
 }
 
 void TapePanel::drawKey (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& name, bool down, juce::Colour led)
 {
+    // dark piano-style transport keys
     auto r = ri.toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
-    g.fillRoundedRectangle (r.translated (0, 6), 6);
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.fillRoundedRectangle (r.translated (0, 6), 5);
     auto face = r.translated (0, down ? 5.0f : 0.0f);
-    g.setGradientFill (juce::ColourGradient (down ? juce::Colour (0xffc9c9c4) : juce::Colour (0xfff0f0ec), 0, face.getY(),
-                                             down ? juce::Colour (0xff8f8f8a) : juce::Colour (0xffacaca7), 0, face.getBottom(), false));
-    g.fillRoundedRectangle (face, 6);
-    g.setColour (juce::Colours::white.withAlpha (down ? 0.1f : 0.5f));
-    g.drawLine (face.getX() + 8, face.getY() + 1.5f, face.getRight() - 8, face.getY() + 1.5f, 1.0f);
+    g.setGradientFill (juce::ColourGradient (down ? juce::Colour (0xff2a2a2a) : juce::Colour (0xff4a4a48), 0, face.getY(),
+                                             down ? juce::Colour (0xff141414) : juce::Colour (0xff1e1e1d), 0, face.getBottom(), false));
+    g.fillRoundedRectangle (face, 5);
+    g.setColour (juce::Colours::white.withAlpha (down ? 0.05f : 0.16f));
+    g.drawLine (face.getX() + 6, face.getY() + 1.5f, face.getRight() - 6, face.getY() + 1.5f, 1.0f);
     if (! led.isTransparent())
     {
-        g.setColour (down ? led : led.withAlpha (0.25f));
-        g.fillEllipse (face.getCentreX() - 5, face.getY() + 12, 10, 10);
+        g.setColour (down ? led : led.withAlpha (0.22f));
+        g.fillEllipse (face.getCentreX() - 4.5f, face.getY() + 12, 9, 9);
     }
-    g.setColour (name == "REC" ? recRed : panel);
-    g.setFont (label (12, true));
-    g.drawText (name, face.withTrimmedTop (30), juce::Justification::centred);
+    g.setColour (name == "REC" ? recRed : legend);
+    g.setFont (label (14, true));
+    g.drawText (name, face.withTrimmedTop (28), juce::Justification::centred);
+}
+
+void TapePanel::drawButton (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& name, bool on, juce::Colour led)
+{
+    // a small light-grey push button, with its LED when it has one
+    auto r = ri.toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.fillRoundedRectangle (r.translated (0, 2), 3);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xffd9d5cd), 0, r.getY(), juce::Colour (0xffb5b1a9), 0, r.getBottom(), false));
+    g.fillRoundedRectangle (r, 3);
+    auto t = r;
+    if (! led.isTransparent())
+    {
+        g.setColour (on ? led : juce::Colour (0xff6b6762));
+        g.fillEllipse (r.getX() + 7, r.getCentreY() - 3.5f, 7, 7);
+        if (on) { g.setColour (led.withAlpha (0.35f)); g.fillEllipse (r.getX() + 4, r.getCentreY() - 6.5f, 13, 13); }
+        t = t.withTrimmedLeft (12);
+    }
+    g.setColour (darkText);
+    g.setFont (label (r.getWidth() < 60 ? 9.5f : 11.0f, true));
+    g.drawText (name, t, juce::Justification::centred);
+}
+
+void TapePanel::drawSwitch (juce::Graphics& g, juce::Rectangle<int> si, const char* const* names, int pos)
+{
+    // a black slot with a grey slide in it, the positions named above
+    auto s = si.toFloat();
+    g.setColour (legend);
+    g.setFont (label (10, true));
+    for (int i = 0; i < 3; ++i)
+    {
+        const float cx = s.getX() + 21 + (float) i * 42;
+        g.drawText (names[i], (int) cx - 21, (int) s.getY() - 15, 42, 12, juce::Justification::centred);
+        g.fillRect (cx - 0.5f, s.getY() - 3, 1.0f, 2.0f);
+    }
+    g.setColour (juce::Colours::black.withAlpha (0.3f));
+    g.fillRoundedRectangle (s.translated (0, 1).expanded (1), 3);
+    g.setColour (slot);
+    g.fillRoundedRectangle (s, 3);
+    auto knob = juce::Rectangle<float> (24, s.getHeight() + 2).withCentre ({ s.getX() + 21 + (float) pos * 42, s.getCentreY() });
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xffcfcbc3), 0, knob.getY(), juce::Colour (0xff8d8982), 0, knob.getBottom(), false));
+    g.fillRoundedRectangle (knob, 2);
+    g.setColour (juce::Colours::black.withAlpha (0.4f));
+    for (int i = -1; i <= 1; ++i) g.fillRect (knob.getCentreX() + (float) i * 4 - 0.5f, knob.getY() + 4, 1.0f, knob.getHeight() - 8);
 }
 
 void TapePanel::drawMeter (juce::Graphics& g, juce::Rectangle<float> r, float level)
 {
     // LED segments from -48 dB to +3 dB: green, yellow from -12, red from -3
     g.setColour (slot);
-    g.fillRoundedRectangle (r.expanded (3), 3);
+    g.fillRoundedRectangle (r.expanded (3), 2);
     const float db = juce::Decibels::gainToDecibels (level, -60.0f);
     constexpr int n = 24;
     const float segH = r.getHeight() / (float) n;
@@ -324,7 +565,7 @@ void TapePanel::drawMeter (juce::Graphics& g, juce::Rectangle<float> r, float le
         const float segDb = juce::jmap ((float) (i + 1) / (float) n, -48.0f, 3.0f);
         const auto col = segDb > -3.0f ? recRed : segDb > -12.0f ? ledYellow : ledGreen;
         const bool lit = db >= segDb - 51.0f / (float) n;
-        g.setColour (lit ? col : col.withAlpha (0.12f));
+        g.setColour (lit ? col : col.withAlpha (0.13f));
         g.fillRect (r.getX(), r.getBottom() - (float) (i + 1) * segH + 1.0f, r.getWidth(), segH - 2.0f);
     }
 }
@@ -332,55 +573,87 @@ void TapePanel::drawMeter (juce::Graphics& g, juce::Rectangle<float> r, float le
 void TapePanel::drawStrip (juce::Graphics& g, int t)
 {
     auto s = strip (t).toFloat();
-    g.setColour (panel);
-    g.fillRoundedRectangle (s, 10);
-    g.setColour (juce::Colours::white.withAlpha (0.05f));
-    g.drawRoundedRectangle (s.reduced (0.5f), 10, 1);
+    // the groove to the next channel
+    g.setColour (groove);
+    g.fillRect (s.getRight() + 3, s.getY(), 2.0f, s.getHeight());
+    g.setColour (legend.withAlpha (0.5f));
+    g.fillRect (s.getRight() + 5, s.getY(), 1.0f, s.getHeight());
+    auto rule = [&] (float y) { g.setColour (legend.withAlpha (0.85f)); g.fillRect (s.getX() + 6, y, s.getWidth() - 12, 1.0f); };
 
-    g.setColour (Theme::orange);
-    g.setFont (label (26, true));
-    g.drawText (juce::String (t + 1), (int) s.getX() + 12, (int) s.getY() + 8, 36, 30, juce::Justification::centredLeft);
-    const char* src[] = { "A", "B", "A+B" };
-    for (int i = 0; i < 3; ++i)
-    {
-        auto b = srcButton (t, i).toFloat();
-        const bool on = tape.getSource (t) == i;
-        g.setColour (on ? cream : panel2.brighter (0.15f));
-        g.fillRoundedRectangle (b, 4);
-        g.setColour (on ? panel : dim);
-        g.setFont (label (11, true));
-        g.drawText (src[i], b, juce::Justification::centred);
-    }
-    g.setColour (dim);
-    g.setFont (label (8));
-    g.drawText ("INPUT", (int) s.getX() + 52, (int) s.getY() + 2, 140, 10, juce::Justification::left);
-
-    auto button = [&] (juce::Rectangle<int> r, const char* name, bool on, juce::Colour col)
-    {
-        g.setColour (on ? col : panel2.brighter (0.15f));
-        g.fillRoundedRectangle (r.toFloat(), 4);
-        g.setColour (on ? (col == recRed ? cream : panel) : cream);
-        g.setFont (label (11, true));
-        g.drawText (name, r, juce::Justification::centred);
-    };
-    const bool armed = tape.isArmed (t);
-    const bool blink = tape.isRecording() || (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
-    button (armArea (t), "REC", armed && blink, recRed);
-    if (armed && ! blink) { g.setColour (recRed); g.drawRoundedRectangle (armArea (t).toFloat(), 4, 1.5f); }
-    button (muteArea (t), "MUTE", tape.isMuted (t), cream);
-    button (soloArea (t), "SOLO", tape.isSoloed (t), ledYellow);
-
-    // knob labels, the fader's scale, the meter
-    auto& k = strips[(size_t) t];
-    g.setColour (dim);
+    // TRIM and the channel number
+    g.setColour (legend);
+    g.setFont (label (12, true));
+    g.drawText ("TRIM", (int) s.getX() + 12, (int) s.getY() + 6, 60, 14, juce::Justification::left);
     g.setFont (label (10, true));
-    const char* names[] = { "HI", "MID", "LOW", "PAN" };
+    g.drawText ("-", (int) s.getX() + 10, (int) s.getY() + 70, 14, 12, juce::Justification::centred);
+    g.drawText ("+", (int) s.getX() + 54, (int) s.getY() + 70, 14, 12, juce::Justification::centred);
+    g.setFont (label (30, true));
+    g.drawText (juce::String (t + 1), (int) s.getRight() - 52, (int) s.getY() + 4, 40, 34, juce::Justification::centredRight);
+    rule (s.getY() + 80);
+
+    // INPUT and MODE switches
+    const char* src[] = { "A", "B", "A+B" };
+    const char* modes[] = { "ST", "MONO", "L/R" };
+    g.setColour (legend);
+    g.setFont (label (12, true));
+    g.drawText ("INPUT", (int) s.getX() + 12, (int) s.getY() + 102, 60, 14, juce::Justification::left);
+    drawSwitch (g, srcSlot (t), src, tape.getSource (t));
+    g.setColour (legend);
+    g.setFont (label (12, true));
+    g.drawText ("MODE", (int) s.getX() + 12, (int) s.getY() + 148, 60, 14, juce::Justification::left);
+    const int m = tape.getMode (t);
+    drawSwitch (g, modeSlot (t), modes, m <= 1 ? m : 2);
+    if (m >= 2)
+    {
+        g.setColour (legend.withAlpha (0.8f));
+        g.setFont (label (9, true));
+        const int a = (t & ~1) + 1;
+        g.drawText (juce::String (a) + "+" + juce::String (a + 1) + " PAIR: " + (m == 2 ? "LEFT" : "RIGHT"), (int) s.getX() + 76, (int) s.getY() + 166, 126, 10, juce::Justification::centred);
+    }
+    rule (s.getY() + 178);
+
+    // EQ and PAN legends
+    auto& k = strips[(size_t) t];
+    const char* names[] = { "EQ HIGH", "EQ MID", "EQ LOW", "PAN" };
     int i = 0;
     for (auto* sl : { &k.hi, &k.mid, &k.low, &k.pan })
-        g.drawText (names[i++], sl->getX() - 20, sl->getY() - 14, sl->getWidth() + 40, 12, juce::Justification::centred);
-    g.drawText ("LEVEL", k.vol.getX(), (int) s.getBottom() - 20, k.vol.getWidth(), 12, juce::Justification::centred);
-    g.setColour (juce::Colours::white.withAlpha (0.06f));
-    g.fillRect (s.getX() + 100, s.getY() + 88, 1.0f, s.getHeight() - 100);
+    {
+        g.setColour (legend);
+        g.setFont (label (11, true));
+        g.drawText (names[i], sl->getX() - 18, sl->getY() - 11, 80, 12, juce::Justification::left);
+        g.setFont (label (9, true));
+        g.drawText (i == 3 ? "L" : "-", sl->getX() - 6, sl->getBottom() - 6, 12, 10, juce::Justification::centred);
+        g.drawText (i == 3 ? "R" : "+", sl->getRight() - 6, sl->getBottom() - 6, 12, 10, juce::Justification::centred);
+        ++i;
+    }
+    g.setColour (legend.withAlpha (0.85f));
+    g.fillRect (s.getX() + 102, s.getY() + 182, 1.0f, s.getHeight() - 190);
+
+    // REC / MUTE / SOLO
+    const bool armed = tape.isArmed (t);
+    const bool blink = tape.isRecording() || (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
+    drawButton (g, armArea (t), "REC", armed && blink, recRed);
+    drawButton (g, muteArea (t), "MUTE", tape.isMuted (t), ledOrange);
+    drawButton (g, soloArea (t), "SOLO", tape.isSoloed (t), ledYellow);
+
+    // the fader's well: its scale, 10 to 0, and the meter beside it
+    auto fw = faderWell (t).toFloat();
+    g.setColour (well);
+    g.fillRoundedRectangle (fw, 4);
+    g.setColour (juce::Colours::black.withAlpha (0.4f));
+    g.drawRoundedRectangle (fw, 4, 1.2f);
+    auto vb = k.vol.getBounds().toFloat();
+    const float top = vb.getY() + 23, bot = vb.getBottom() - 23;    // the cap's travel
+    g.setFont (label (9, true));
+    for (int n = 0; n <= 10; ++n)
+    {
+        const float y = bot - (bot - top) * (float) n / 10.0f * (1.0f / 1.25f) * 1.25f;
+        const float yy = bot - (bot - top) * ((float) n / 10.0f);
+        juce::ignoreUnused (y);
+        g.setColour (legend);
+        g.drawText (juce::String (n), (int) fw.getX() + 2, (int) yy - 5, 14, 10, juce::Justification::right);
+        g.fillRect (fw.getX() + 18, yy, 8.0f, 1.0f);
+    }
     drawMeter (g, meterArea (t).toFloat(), meter[t]);
 }
 
@@ -435,6 +708,7 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
         });
     }
     else if (bpmArea().contains (p)) {}
+    else if (casRect().withHeight (casRect().getHeight() * 0.56f).contains (p.toFloat()) && ! e.mods.isPopupMenu()) editTitle();
     else if (held == 0 && key (0).contains (p)) tape.rewind();
     else if (held == 1 && key (1).contains (p)) { if (! tape.isPlaying()) tape.rewind(); tape.stop(); }
     else if (held == 2 && key (2).contains (p)) tape.play();
@@ -445,6 +719,7 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
         if (! any) { status = "ARM A TRACK FIRST: ITS REC BUTTON"; repaint(); return; }
         tape.record();
     }
+    else if (tapeMenuArea().contains (p)) showTapeMenu();
     else if (bounceArea().contains (p))
     {
         juce::PopupMenu m;
@@ -461,17 +736,60 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
         for (int t = 0; t < FourTrack::numTracks; ++t)
         {
             for (int s = 0; s < 3; ++s)
-                if (srcButton (t, s).contains (p)) tape.setSource (t, s);
-            if (armArea (t).contains (p)) tape.setArmed (t, ! tape.isArmed (t));
+            {
+                if (srcButton (t, s).contains (p) && ! e.mods.isPopupMenu()) setSource (t, s);
+                if (modeButton (t, s).contains (p) && ! e.mods.isPopupMenu()) setMode (t, s);
+            }
+            const int partner = tape.getMode (t) >= 2 ? (t ^ 1) : -1;     // a pair arms together
+            if (armArea (t).contains (p)) { const bool on = ! tape.isArmed (t); tape.setArmed (t, on); if (partner >= 0) tape.setArmed (partner, on); }
             else if (muteArea (t).contains (p)) tape.setMuted (t, ! tape.isMuted (t));
             else if (soloArea (t).contains (p)) tape.setSoloed (t, ! tape.isSoloed (t));
             else if (strip (t).contains (p) && e.mods.isPopupMenu())
             {
+                // bounce-down: other tracks mixed onto this one (as heard: EQ, pan, level, mutes)
                 juce::PopupMenu m;
-                m.addItem (1, "Erase track " + juce::String (t + 1), ! tape.isPlaying() && tape.getLength (t) > 0);
-                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, t] (int r)
+                const bool stopped = ! tape.isPlaying();
+                int others = 0;
+                for (int o = 0; o < FourTrack::numTracks; ++o)
+                    if (o != t && tape.getLength (o) > 0) others |= 1 << o;
+                auto names = [] (int mask) { juce::StringArray a; for (int o = 0; o < FourTrack::numTracks; ++o) if ((mask >> o) & 1) a.add (juce::String (o + 1)); return a.joinIntoString ("+"); };
+                m.addSectionHeader ("TRACK " + juce::String (t + 1));
+                if (others != 0)
                 {
-                    if (r == 1) tape.clearTrack (t);
+                    m.addItem (1, "Bounce tracks " + names (others) + " onto track " + juce::String (t + 1) + " and erase them", stopped);
+                    m.addItem (2, "Bounce tracks " + names (others) + " onto track " + juce::String (t + 1) + ", keep them", stopped);
+                    juce::PopupMenu pick;
+                    for (int o = 0; o < FourTrack::numTracks; ++o)
+                        for (int o2 = o + 1; o2 < FourTrack::numTracks; ++o2)
+                            if (((others >> o) & 1) && ((others >> o2) & 1))
+                                pick.addItem (100 + ((1 << o) | (1 << o2)), "Tracks " + juce::String (o + 1) + "+" + juce::String (o2 + 1) + " (and erase them)", stopped);
+                    if (pick.getNumItems() > 0) m.addSubMenu ("Bounce two tracks onto track " + juce::String (t + 1), pick);
+                }
+                else
+                    m.addItem (3, "Nothing on the other tracks to bounce", false);
+                m.addSeparator();
+                m.addItem (4, "Erase track " + juce::String (t + 1) + " (kept in Misc. Project Recordings)", stopped && tape.getLength (t) > 0);
+                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, t, others] (int r)
+                {
+                    const int mask = r == 1 || r == 2 ? others : r >= 100 ? r - 100 : 0;
+                    if (mask != 0)
+                    {
+                        archive (t, "before bounce");
+                        if (r != 2)
+                            for (int o = 0; o < FourTrack::numTracks; ++o)
+                                if ((mask >> o) & 1) archive (o, "bounced");
+                        juce::String err;
+                        if (tape.bounceDown (t, mask, r != 2, err))
+                        {
+                            // the mix is in the track now: its strip back to flat, at unity
+                            auto& k = strips[(size_t) t];
+                            k.hi.setValue (0.0); k.mid.setValue (0.0); k.low.setValue (0.0); k.pan.setValue (0.0); k.vol.setValue (1.0);
+                            status = "BOUNCED ONTO TRACK " + juce::String (t + 1);
+                        }
+                        else status = err;
+                    }
+                    else if (r == 4) { archive (t, "erased"); tape.clearTrack (t); }
+                    repaint();
                 });
             }
         }
@@ -483,7 +801,9 @@ void TapePanel::bounce (bool stems)
     if (tape.getLongest() == 0) { status = "NOTHING RECORDED YET"; return; }
     tape.stop();
     auto folder = recordingsFolder ? recordingsFolder() : juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("FM-1 Native");
-    auto file = folder.getChildFile ("FM-1 4-track " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S") + ".wav");
+    auto name = juce::File::createLegalFileName (title.trim());
+    if (name.isEmpty()) name = "FM-1 4-track";
+    auto file = folder.getChildFile (name + " " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S") + ".wav");
     bouncing.store (true);
     status = "BOUNCING TO " + folder.getFullPathName();
     juce::Thread::launch ([this, file, stems, safe = juce::Component::SafePointer<TapePanel> (this)]
@@ -501,4 +821,209 @@ void TapePanel::bounce (bool stems)
             }
         });
     });
+}
+
+//==============================================================================
+juce::File TapePanel::tapesFolder() const
+{
+    auto root = recordingsFolder ? recordingsFolder() : juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("FM-1 Native");
+    return root.getChildFile ("Tapes");
+}
+
+juce::String TapePanel::metaXml() const
+{
+    juce::XmlElement x ("FM1TAPE");
+    x.setAttribute ("version", 1);
+    x.setAttribute ("title", title);
+    x.setAttribute ("bpm", tape.clickBpm.load());
+    x.setAttribute ("wow", tape.wow.load());
+    x.setAttribute ("flutter", tape.flutter.load());
+    x.setAttribute ("hiss", tape.hiss.load());
+    x.setAttribute ("pitch", tape.pitch.load());
+    x.setAttribute ("saturation", tape.saturation.load());
+    for (int t = 0; t < FourTrack::numTracks; ++t)
+    {
+        auto* e = x.createNewChildElement ("TRACK");
+        e->setAttribute ("n", t + 1);
+        e->setAttribute ("source", tape.getSource (t));
+        e->setAttribute ("mode", tape.getMode (t));
+        e->setAttribute ("trim", tape.getTrim (t));
+        e->setAttribute ("level", tape.getLevel (t));
+        e->setAttribute ("pan", tape.getPan (t));
+        e->setAttribute ("hi", tape.getEq (t, FourTrack::high));
+        e->setAttribute ("mid", tape.getEq (t, FourTrack::mid));
+        e->setAttribute ("low", tape.getEq (t, FourTrack::low));
+        e->setAttribute ("mute", tape.isMuted (t));
+        e->setAttribute ("solo", tape.isSoloed (t));
+    }
+    return x.toString();
+}
+
+void TapePanel::applyMeta (const juce::String& text)
+{
+    auto x = juce::parseXML (text);
+    if (x == nullptr || ! x->hasTagName ("FM1TAPE")) return;
+    title = x->getStringAttribute ("title", title);
+    if (onTitleChange) onTitleChange (title);
+    if (x->hasAttribute ("bpm")) tape.clickBpm = juce::jlimit (30.0, 300.0, x->getDoubleAttribute ("bpm"));
+    wowKnob.setValue (x->getDoubleAttribute ("wow", 0.2), juce::sendNotificationSync);
+    flutterKnob.setValue (x->getDoubleAttribute ("flutter", 0.2), juce::sendNotificationSync);
+    hissKnob.setValue (x->getDoubleAttribute ("hiss", 0.1), juce::sendNotificationSync);
+    pitchKnob.setValue (x->getDoubleAttribute ("pitch", 0.0), juce::sendNotificationSync);
+    satKnob.setValue (x->getDoubleAttribute ("saturation", 0.0), juce::sendNotificationSync);
+    for (auto* e : x->getChildWithTagNameIterator ("TRACK"))
+    {
+        const int t = e->getIntAttribute ("n") - 1;
+        if (t < 0 || t >= FourTrack::numTracks) continue;
+        auto& k = strips[(size_t) t];
+        tape.setSource (t, juce::jlimit (0, 2, e->getIntAttribute ("source")));
+        tape.setMode (t, juce::jlimit (0, 3, e->getIntAttribute ("mode")));
+        k.trim.setValue (e->getDoubleAttribute ("trim", 0.0), juce::sendNotificationSync);
+        k.vol.setValue (e->getDoubleAttribute ("level", 0.8), juce::sendNotificationSync);
+        k.pan.setValue (e->getDoubleAttribute ("pan", 0.0), juce::sendNotificationSync);
+        k.hi.setValue (e->getDoubleAttribute ("hi", 0.0), juce::sendNotificationSync);
+        k.mid.setValue (e->getDoubleAttribute ("mid", 0.0), juce::sendNotificationSync);
+        k.low.setValue (e->getDoubleAttribute ("low", 0.0), juce::sendNotificationSync);
+        tape.setMuted (t, e->getBoolAttribute ("mute"));
+        tape.setSoloed (t, e->getBoolAttribute ("solo"));
+        tape.setArmed (t, false);
+    }
+}
+
+bool TapePanel::openTape (const juce::File& f)
+{
+    tape.stop();
+    juce::String meta, err;
+    if (! tape.loadTape (f, meta, err)) { status = err; repaint(); return false; }
+    applyMeta (meta);
+    tapeFile = f;
+    status = "OPENED " + f.getFileNameWithoutExtension();
+    if (onTapeChange) onTapeChange (tapeFile);
+    repaint();
+    return true;
+}
+
+void TapePanel::saveTape (juce::File target)
+{
+    tape.stop();
+    if (target == juce::File())
+    {
+        // a new tape goes in its own folder, named after its title
+        auto name = juce::File::createLegalFileName (title.trim());
+        if (name.isEmpty()) name = "Untitled tape";
+        auto dir = tapesFolder().getChildFile (name);
+        for (int i = 2; dir.exists(); ++i) dir = tapesFolder().getChildFile (name + " " + juce::String (i));
+        target = dir.getChildFile (dir.getFileName() + ".fm1tape");
+    }
+    juce::String err;
+    if (tape.saveTape (target, metaXml(), err))
+    {
+        tapeFile = target;
+        status = "SAVED TO " + target.getParentDirectory().getFullPathName();
+        if (onTapeChange) onTapeChange (tapeFile);
+    }
+    else
+        status = err;
+    repaint();
+}
+
+void TapePanel::whenSafe (std::function<void()> then)
+{
+    if (! tape.isDirty()) { then(); return; }
+    juce::Component::SafePointer<TapePanel> self (this);
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Unsaved tape",
+        "This tape has recording that isn't saved. Leave it without saving?", "Leave it", "Cancel", this,
+        juce::ModalCallbackFunction::create ([self, then] (int r) { if (self != nullptr && r == 1) then(); }));
+}
+
+void TapePanel::showTapeMenu()
+{
+    juce::PopupMenu m, open;
+    juce::Array<juce::File> tapes;
+    for (const auto& entry : juce::RangedDirectoryIterator (tapesFolder(), true, "*.fm1tape", juce::File::findFiles))
+        tapes.add (entry.getFile());
+    std::sort (tapes.begin(), tapes.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+    for (int i = 0; i < tapes.size() && i < 60; ++i)
+        open.addItem (100 + i, tapes[i].getFileNameWithoutExtension(), true, tapes[i] == tapeFile);
+    if (tapes.isEmpty()) open.addItem (99, "(no saved tapes yet)", false);
+    m.addSectionHeader ("TAPES");
+    m.addItem (1, "New tape");
+    m.addSubMenu ("Open tape", open);
+    m.addItem (2, "Open a tape from elsewhere...");
+    m.addSeparator();
+    m.addItem (3, tapeFile == juce::File() ? juce::String ("Save tape") : "Save tape (" + tapeFile.getFileNameWithoutExtension() + ")");
+    m.addItem (4, "Save as a new tape");
+    m.addSeparator();
+    m.addItem (5, "Show the tapes folder");
+    juce::Component::SafePointer<TapePanel> self (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [self, tapes] (int r)
+    {
+        if (self == nullptr || r == 0) return;
+        auto* p = self.getComponent();
+        if (r == 1) p->whenSafe ([self] { if (auto* q = self.getComponent()) { q->tape.stop(); q->tape.newTape(); q->tapeFile = juce::File(); q->status = "NEW TAPE"; if (q->onTapeChange) q->onTapeChange ({}); q->editTitle(); } });
+        else if (r >= 100) { auto f = tapes[r - 100]; p->whenSafe ([self, f] { if (auto* q = self.getComponent()) q->openTape (f); }); }
+        else if (r == 2)
+            p->whenSafe ([self]
+            {
+                auto* q = self.getComponent();
+                if (q == nullptr) return;
+                q->chooser = std::make_unique<juce::FileChooser> ("Open a tape", q->tapesFolder(), "*.fm1tape");
+                q->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [self] (const juce::FileChooser& fc)
+                {
+                    if (auto* q2 = self.getComponent(); q2 != nullptr && fc.getResult().existsAsFile()) q2->openTape (fc.getResult());
+                });
+            });
+        else if (r == 3) p->saveTape (p->tapeFile);
+        else if (r == 4) p->saveTape ({});
+        else if (r == 5) { auto f = p->tapesFolder(); f.createDirectory(); f.startAsProcess(); }
+    });
+}
+
+void TapePanel::archive (int t, const juce::String& what)
+{
+    if (tape.getLength (t) == 0) return;
+    if (tapeFile == juce::File()) saveTape ({});      // a tape gets its folder with its first take
+    if (tapeFile == juce::File()) return;
+    auto takes = tapeFile.getParentDirectory().getChildFile (FourTrack::miscFolderName);
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S");
+    int n = 1;
+    for (const auto& e : juce::RangedDirectoryIterator (takes, false, "Track " + juce::String (t + 1) + " - *.wav"))
+        juce::ignoreUnused (e), ++n;
+    auto f = takes.getChildFile ("Track " + juce::String (t + 1) + " - " + juce::String (n).paddedLeft ('0', 3) + " " + what + " " + stamp + ".wav");
+    juce::String err;
+    if (! tape.exportTrack (t, f, err)) status = err;
+}
+
+void TapePanel::setSource (int t, int src)
+{
+    tape.setSource (t, src);
+    if (tape.getMode (t) >= 2) tape.setSource (t ^ 1, src);   // a pair records one synth
+}
+
+void TapePanel::setMode (int t, int which)
+{
+    const int partner = t ^ 1;
+    const bool wasPair = tape.getMode (t) >= 2;
+    if (which == 2)
+    {
+        // 1+2 or 3+4: the odd track takes the left side, the even the right, panned apart, one input
+        const int left = t & ~1, right = left + 1;
+        tape.setMode (left, FourTrack::leftOnly);
+        tape.setMode (right, FourTrack::rightOnly);
+        tape.setSource (right, tape.getSource (t));
+        tape.setSource (left, tape.getSource (t));
+        strips[(size_t) left].pan.setValue (-1.0);
+        strips[(size_t) right].pan.setValue (1.0);
+        tape.setArmed (partner, tape.isArmed (t));
+    }
+    else
+    {
+        tape.setMode (t, which);
+        if (wasPair)
+        {
+            tape.setMode (partner, which);
+            strips[(size_t) t].pan.setValue (0.0);
+            strips[(size_t) partner].pan.setValue (0.0);
+        }
+    }
 }
