@@ -2,3 +2,8 @@ build/
 *.so
 *.dylib
 emu/target/
+deps/
+emu/android-libs/
+android/Builds/Android/local.properties
+android/Builds/Android/app/build/
+android/Builds/Android/.gradle/

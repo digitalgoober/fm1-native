@@ -1,0 +1,60 @@
+# Builds the FM-1 Native app for Android (arm64 phones and tablets: one or two FM-1s, the DAC and
+# multi-FX, and the 4-track) and publishes the APK as the "app-android" release.
+# The Android Studio project in android/Builds is made by the Projucer from android/FM1Native.jucer.
+name: app-android
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: JUCE 8.0.13
+        run: git clone -q --depth 1 --branch 8.0.13 https://github.com/juce-framework/JUCE.git deps/JUCE
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.1.13356709" "cmake;3.22.1" "platforms;android-35" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+      - name: FM-1 emulator engine (emu/, Rust) for arm64 Android
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked -q
+          cargo ndk -t arm64-v8a -P 26 -o emu/android-libs build --release --manifest-path emu/Cargo.toml
+          ls -l emu/android-libs/arm64-v8a/libfm1emu.so
+      - name: Signing key
+        run: |
+          # a fixed key from the repository's secrets when there is one, so updates install over the old app;
+          # otherwise a fresh debug key (then uninstall the old app before installing a new build)
+          mkdir -p ~/.android
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then echo "$ANDROID_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          else keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey \
+                 -dname "CN=FM-1 Native" -keyalg RSA -keysize 2048 -validity 10000 -noprompt; fi
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      - name: Build
+        working-directory: android/Builds/Android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon -q assembleRelease_Release
+          mkdir -p ../../../dist
+          cp app/build/outputs/apk/release_/release/*.apk ../../../dist/FM-1-Native-Android-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM-1-Native-Android-arm64
+          path: dist/FM-1-Native-Android-arm64.apk
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-android >/dev/null 2>&1 || gh release create app-android --title "FM-1 Native for Android (arm64)" --notes "Built from the latest commit on main."
+          gh release upload app-android dist/FM-1-Native-Android-arm64.apk --clobber

@@ -697,13 +697,15 @@ void TapePanel::mouseDoubleClick (const juce::MouseEvent& e)
 
 void TapePanel::mouseUp (const juce::MouseEvent& e)
 {
+    // right-click, or on a touch screen a long press without moving, opens the menus
+    const bool popup = e.mods.isPopupMenu() || (e.source.isTouch() && e.getLengthOfMousePress() > 450 && ! e.mouseWasDraggedSinceMouseDown());
     auto p = e.getPosition();
     const int held = keyHeld;
     keyHeld = -1;
     setMouseCursor (juce::MouseCursor::NormalCursor);
     if (bouncing.load()) return;
-    if (clickArea().contains (p) && ! e.mods.isPopupMenu() && e.mouseWasClicked()) tape.clickOn = ! tape.clickOn.load();
-    else if ((clickArea().contains (p) || bpmArea().contains (p)) && e.mods.isPopupMenu())
+    if (clickArea().contains (p) && ! popup && e.mouseWasClicked()) tape.clickOn = ! tape.clickOn.load();
+    else if ((clickArea().contains (p) || bpmArea().contains (p)) && popup)
     {
         juce::PopupMenu m;
         m.addItem (1, "Count in one bar before recording", true, tape.countIn.load());
@@ -719,7 +721,7 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
         });
     }
     else if (bpmArea().contains (p)) {}
-    else if (casRect().withHeight (casRect().getHeight() * 0.56f).contains (p.toFloat()) && ! e.mods.isPopupMenu()) editTitle();
+    else if (casRect().withHeight (casRect().getHeight() * 0.56f).contains (p.toFloat()) && ! popup) editTitle();
     else if (held == 0 && key (0).contains (p)) tape.rewind();
     else if (held == 1 && key (1).contains (p)) { if (! tape.isPlaying()) tape.rewind(); tape.stop(); }
     else if (held == 2 && key (2).contains (p)) tape.play();
@@ -751,14 +753,14 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
         {
             for (int s = 0; s < 3; ++s)
             {
-                if (srcButton (t, s).contains (p) && ! e.mods.isPopupMenu()) setSource (t, s);
-                if (modeButton (t, s).contains (p) && ! e.mods.isPopupMenu()) setMode (t, s);
+                if (srcButton (t, s).contains (p) && ! popup) setSource (t, s);
+                if (modeButton (t, s).contains (p) && ! popup) setMode (t, s);
             }
             const int partner = tape.getMode (t) >= 2 ? (t ^ 1) : -1;     // a pair arms together
             if (armArea (t).contains (p)) { const bool on = ! tape.isArmed (t); tape.setArmed (t, on); if (partner >= 0) tape.setArmed (partner, on); }
             else if (muteArea (t).contains (p)) tape.setMuted (t, ! tape.isMuted (t));
             else if (soloArea (t).contains (p)) tape.setSoloed (t, ! tape.isSoloed (t));
-            else if (strip (t).contains (p) && e.mods.isPopupMenu())
+            else if (strip (t).contains (p) && popup)
             {
                 // bounce-down: other tracks mixed onto this one (as heard: EQ, pan, level, mutes)
                 juce::PopupMenu m;
@@ -965,7 +967,9 @@ void TapePanel::showTapeMenu()
     m.addSectionHeader ("TAPES");
     m.addItem (1, "New tape");
     m.addSubMenu ("Open tape", open);
+   #if ! JUCE_ANDROID
     m.addItem (2, "Open a tape from elsewhere...");
+   #endif
     m.addSeparator();
     m.addItem (3, tapeFile == juce::File() ? juce::String ("Save tape") : "Save tape (" + tapeFile.getFileNameWithoutExtension() + ")");
     m.addItem (4, "Save as a new tape");

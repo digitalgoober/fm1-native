@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- FM-1 Native for Android (arm64): the standalone app with the 4-track. Desktop builds use CMakeLists.txt. -->
+<JUCERPROJECT id="fm1nat" name="FM-1 Native" projectType="audioplug" useAppConfig="0"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" companyName="ayvat"
+              bundleIdentifier="com.ayvat.fm1native" version="0.2.0" cppLanguageStandard="17"
+              pluginFormats="buildStandalone" pluginCharacteristicsValue="pluginIsSynth,pluginWantsMidiIn"
+              pluginManufacturer="ayvat" pluginManufacturerCode="Ayvt" pluginCode="Fm1N" pluginName="FM-1 Native"
+              pluginDesc="FM-1 firmwares with a 4-track" displaySplashScreen="0"
+              defines="JUCE_WEB_BROWSER=0&#10;JUCE_DISPLAY_SPLASH_SCREEN=0&#10;JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1&#10;JUCE_USE_ANDROID_OBOE=1">
+  <MAINGROUP id="mgrp" name="FM-1 Native">
+    <GROUP id="srcg" name="Source">
+      <FILE id="a0d7d1" name="App.cpp" compile="1" resource="0" file="../Source/App.cpp"/>
+      <FILE id="17f521" name="Companion.cpp" compile="1" resource="0" file="../Source/Companion.cpp"/>
+      <FILE id="bcb6fd" name="Companion.h" compile="0" resource="0" file="../Source/Companion.h"/>
+      <FILE id="0ca734" name="Controller.cpp" compile="1" resource="0" file="../Source/Controller.cpp"/>
+      <FILE id="185d11" name="Controller.h" compile="0" resource="0" file="../Source/Controller.h"/>
+      <FILE id="446287" name="FirmwareModule.cpp" compile="1" resource="0" file="../Source/FirmwareModule.cpp"/>
+      <FILE id="10c44b" name="FirmwareModule.h" compile="0" resource="0" file="../Source/FirmwareModule.h"/>
+      <FILE id="365c25" name="FourTrack.cpp" compile="1" resource="0" file="../Source/FourTrack.cpp"/>
+      <FILE id="28408b" name="FourTrack.h" compile="0" resource="0" file="../Source/FourTrack.h"/>
+      <FILE id="5b045c" name="FxChain.cpp" compile="1" resource="0" file="../Source/FxChain.cpp"/>
+      <FILE id="b3e910" name="FxChain.h" compile="0" resource="0" file="../Source/FxChain.h"/>
+      <FILE id="82e7ba" name="FxPanel.cpp" compile="1" resource="0" file="../Source/FxPanel.cpp"/>
+      <FILE id="208c7a" name="FxPanel.h" compile="0" resource="0" file="../Source/FxPanel.h"/>
+      <FILE id="17d1b7" name="HubComponent.cpp" compile="1" resource="0" file="../Source/HubComponent.cpp"/>
+      <FILE id="7eae30" name="HubComponent.h" compile="0" resource="0" file="../Source/HubComponent.h"/>
+      <FILE id="b3c41a" name="KnobLook.h" compile="0" resource="0" file="../Source/KnobLook.h"/>
+      <FILE id="3e73e0" name="Library.cpp" compile="1" resource="0" file="../Source/Library.cpp"/>
+      <FILE id="673438" name="Library.h" compile="0" resource="0" file="../Source/Library.h"/>
+      <FILE id="32c464" name="PanelComponent.cpp" compile="1" resource="0" file="../Source/PanelComponent.cpp"/>
+      <FILE id="2997f1" name="PanelComponent.h" compile="0" resource="0" file="../Source/PanelComponent.h"/>
+      <FILE id="9e1c86" name="PluginEditor.cpp" compile="1" resource="0" file="../Source/PluginEditor.cpp"/>
+      <FILE id="93f33e" name="PluginEditor.h" compile="0" resource="0" file="../Source/PluginEditor.h"/>
+      <FILE id="210c93" name="PluginProcessor.cpp" compile="1" resource="0" file="../Source/PluginProcessor.cpp"/>
+      <FILE id="4a31ae" name="PluginProcessor.h" compile="0" resource="0" file="../Source/PluginProcessor.h"/>
+      <FILE id="9d9635" name="Skins.h" compile="0" resource="0" file="../Source/Skins.h"/>
+      <FILE id="841890" name="TapePanel.cpp" compile="1" resource="0" file="../Source/TapePanel.cpp"/>
+      <FILE id="f6ab8c" name="TapePanel.h" compile="0" resource="0" file="../Source/TapePanel.h"/>
+      <FILE id="333718" name="Theme.h" compile="0" resource="0" file="../Source/Theme.h"/>
+    </GROUP>
+    <GROUP id="resg" name="Resources">
+      <FILE id="f4cbc2" name="cassette.png" compile="0" resource="1" file="../Source/Resources/cassette.png"/>
+      <FILE id="61ffb8" name="NothingYouCouldDo.ttf" compile="0" resource="1" file="../Source/Resources/NothingYouCouldDo.ttf"/>
+    </GROUP>
+  </MAINGROUP>
+  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_USE_ANDROID_OBOE="1"/>
+  <EXPORTFORMATS>
+    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="35"
+                   androidInternetNeeded="1" androidScreenOrientation="landscape"
+                   androidExtraAssetsFolder="" androidEnableVirtualMidi="0"
+                   androidBluetoothScanNeeded="1" androidBluetoothConnectNeeded="1"
+                   headerPath="../../porter-src"
+                   androidCustomAppBuildGradleContent="    sourceSets { main { jniLibs.srcDirs += [&apos;../../../../emu/android-libs&apos;] } }&#10;    packagingOptions { jniLibs { useLegacyPackaging = true } }">
+      <CONFIGURATIONS>
+        <CONFIGURATION isDebug="0" name="Release" optimisation="3" androidArchitectures="arm64-v8a" headerPath="../../porter-src"/>
+      </CONFIGURATIONS>
+      <MODULEPATHS>
+      <MODULEPATH id="juce_audio_basics" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_audio_devices" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_audio_formats" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_audio_plugin_client" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_audio_processors" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_audio_processors_headless" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_audio_utils" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_core" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_cryptography" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_data_structures" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_dsp" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_events" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_graphics" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_gui_basics" path="../deps/JUCE/modules"/>
+      <MODULEPATH id="juce_gui_extra" path="../deps/JUCE/modules"/>
+      </MODULEPATHS>
+    </ANDROIDSTUDIO>
+  </EXPORTFORMATS>
+  <MODULES>
+    <MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_plugin_client" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_processors_headless" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_cryptography" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_dsp" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+  </MODULES>
+</JUCERPROJECT>

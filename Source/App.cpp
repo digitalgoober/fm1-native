@@ -194,6 +194,8 @@ public:
         }
     }
 
+    void saveAll() { tapePanel.saveIfDirty(); save(); settings->saveIfNeeded(); }
+
     void save()
     {
         for (int i = 0; i < 2; ++i)
@@ -348,7 +350,9 @@ private:
         m.addSeparator();
         m.addSectionHeader ("4-TRACK BOUNCES GO TO");
         m.addItem (2, recordFolder().getFullPathName(), false);
+       #if ! JUCE_ANDROID   // Android hands out folders as content links, not paths: the app's own Music folder is used
         m.addItem (3, "Choose recordings folder...");
+       #endif
         m.addItem (4, "Show recordings folder");
         m.addSeparator();
         for (int i = 0; i < 2; ++i)
@@ -427,15 +431,21 @@ public:
         setContentOwned (new AppContent(), true);
         setResizable (true, true);
         setResizeLimits (640, 420, 8000, 6000);
+       #if JUCE_ANDROID || JUCE_IOS
+        setFullScreen (true);     // a phone or tablet: the whole screen, no title bar
+        setTitleBarHeight (0);
+       #else
         if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         {
             auto r = d->userArea.reduced (20);
             setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 2560), juce::jmin (r.getHeight(), 860)));
         }
+       #endif
         setVisible (true);
     }
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+    void saveAll() { if (auto* c = dynamic_cast<AppContent*> (getContentComponent())) c->saveAll(); }
 };
 
 class FM1App : public juce::JUCEApplication
@@ -447,6 +457,8 @@ public:
     void initialise (const juce::String&) override       { window = std::make_unique<MainWindow>(); }
     void shutdown() override                             { window.reset(); }
     void systemRequestedQuit() override                  { quit(); }
+    // a phone can close the app from the background without asking: keep the tape and settings
+    void suspended() override                            { if (window != nullptr) window->saveAll(); }
 
 private:
     std::unique_ptr<MainWindow> window;

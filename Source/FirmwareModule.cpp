@@ -2,6 +2,9 @@
 #if JUCE_MAC
  #include <sys/xattr.h>
 #endif
+#if JUCE_ANDROID
+ #include <dlfcn.h>
+#endif
 
 juce::File FirmwareModule::emulatorEngine()
 {
@@ -14,6 +17,12 @@ juce::File FirmwareModule::emulatorEngine()
    #endif
     if (auto custom = juce::SystemStats::getEnvironmentVariable ("FM1_EMU_LIB", {}); custom.isNotEmpty())
         return juce::File (custom);
+   #if JUCE_ANDROID
+    // the engine ships in the APK's native library folder, next to this app's own library
+    Dl_info info {};
+    if (dladdr ((const void*) &FirmwareModule::emulatorEngine, &info) != 0 && info.dli_fname != nullptr)
+        return juce::File (juce::String::fromUTF8 (info.dli_fname)).getSiblingFile (name);
+   #endif
     // this binary: .../Contents/MacOS/FM-1 Native in a bundle (the engine is in Contents/Resources)
     auto self = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
     for (juce::File f : { self.getParentDirectory().getSiblingFile ("Resources").getChildFile (name),

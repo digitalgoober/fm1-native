@@ -1,6 +1,10 @@
 #include "Library.h"
 #include <juce_cryptography/juce_cryptography.h>
 
+#ifndef FM1_PORTS_REPO   // CMake sets it; the Android project takes this default
+ #define FM1_PORTS_REPO "digitalgoober/fm1-native-builds"
+#endif
+
 namespace Paths
 {
     juce::File root()
@@ -37,6 +41,8 @@ namespace Paths
         #endif
        #elif JUCE_WINDOWS
         return "windows-x64";
+       #elif JUCE_ANDROID
+        return "android-arm64";
        #else
         return "linux-x64";
        #endif
