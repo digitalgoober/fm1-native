@@ -16,6 +16,8 @@ public:
     std::function<juce::File()> recordingsFolder;    // where bounces go (Settings)
     std::function<double()> externalBpm;              // the BeatStep Pro's tempo when its clock runs, else 0
     std::function<void (const juce::String&)> onTitleChange;
+    std::function<void (int fm, juce::Rectangle<int> area)> onShowFx;   // DAC and multi-FX of an input, printed onto the tape
+    std::function<bool()> twoInputs;
     void setTitle (const juce::String& t) { title = t; repaint(); }
     // tapes: each saved in its own folder under the recordings folder's "Tapes"
     std::function<void (const juce::File&)> onTapeChange;    // the tape now loaded (or none), for reopening at launch
@@ -49,6 +51,7 @@ private:
     juce::Rectangle<int> bpmArea() const        { return { 1058, 40, 140, 28 }; }
     juce::Rectangle<int> bounceArea() const     { return { 936, 74, 128, 28 }; }
     juce::Rectangle<int> tapeMenuArea() const   { return { 1070, 74, 128, 28 }; }
+    juce::Rectangle<int> fxArea (int i) const   { return { 936 + i * 134, 108, i == 0 ? 128 : 128, 28 }; }
 
     // the strips, laid out like a portastudio's channel: TRIM, the INPUT and MODE switches, EQ, PAN,
     // REC / MUTE / SOLO and the fader in its well beside the meter

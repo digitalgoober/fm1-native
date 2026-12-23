@@ -165,6 +165,8 @@ public:
         tapePanel.externalBpm = [this] { return engine.fm[0]->beatstep->getBpm(); };
         tapePanel.setTitle (settings->getValue ("tapeTitle", "FM-1 native sessions"));
         tapePanel.onTitleChange = [this] (const juce::String& t) { settings->setValue ("tapeTitle", t); };
+        tapePanel.onShowFx = [this] (int i, juce::Rectangle<int> r) { showFx (i, getLocalArea (&tapePanel, r)); };
+        tapePanel.twoInputs = [this] { return two; };
         tapePanel.onTapeChange = [this] (const juce::File& f) { settings->setValue ("tape", f.getFullPathName()); };
         engine.tape.clickOn = settings->getBoolValue ("click", false);
         engine.tape.countIn = settings->getBoolValue ("countIn", true);
@@ -223,7 +225,6 @@ public:
     }
     bool tapeView() const { return view == 3; }
     juce::Rectangle<int> audioArea() const { return { getWidth() - 116, 7, 100, 26 }; }
-    juce::Rectangle<int> fxArea (int i) const { return { getWidth() - 326 - (1 - i) * 80, 7, 80, 26 }; }
 
     void paint (juce::Graphics& g) override
     {
@@ -246,8 +247,6 @@ public:
         for (auto& t : tabs())
             seg (t.r, t.name, t.view == 3 ? tapeView() : two ? view == t.view : ! tapeView());
         seg (audioArea(), "SETTINGS", false);
-        seg (fxArea (0), two ? "FX A" : "FX", false);
-        if (two) seg (fxArea (1), "FX B", false);
         if (two && view == 2 && ! tapeView())
         {
             g.setColour (Theme::ink);
@@ -272,8 +271,6 @@ public:
             for (auto& t : ts)
                 if (t.r.contains (p)) view = t.view;
         }
-        else if (fxArea (0).contains (p)) { showFx (0); return; }
-        else if (two && fxArea (1).contains (p)) { showFx (1); return; }
         else return;
         layout();
         repaint();
@@ -377,10 +374,10 @@ private:
         });
     }
 
-    void showFx (int i)
+    void showFx (int i, juce::Rectangle<int> target)
     {
         auto panel = std::make_unique<FxPanel> (engine.fx[i], two ? (i == 0 ? "FM-1 A: DAC AND FX" : "FM-1 B: DAC AND FX") : "FM-1: DAC AND FX", [] {});
-        juce::CallOutBox::launchAsynchronously (std::move (panel), fxArea (i), this);
+        juce::CallOutBox::launchAsynchronously (std::move (panel), target, this);
     }
 
     void chooseRecordFolder()

@@ -396,13 +396,16 @@ void TapePanel::drawDeck (juce::Graphics& g)
     drawButton (g, bpmArea(), juce::String (tape.clickBpm.load(), 1) + (bsp ? " BSP" : " BPM"), false, juce::Colours::transparentBlack);
     drawButton (g, bounceArea(), bouncing.load() ? "BOUNCING" : "BOUNCE WAV", bouncing.load(), ledOrange);
     drawButton (g, tapeMenuArea(), "TAPE", false, juce::Colours::transparentBlack);
+    const bool two = twoInputs == nullptr || twoInputs();
+    drawButton (g, two ? fxArea (0) : fxArea (0).withWidth (262), two ? "FX A  /  DAC" : "FX  /  DAC", false, juce::Colours::transparentBlack);
+    if (two) drawButton (g, fxArea (1), "FX B  /  DAC", false, juce::Colours::transparentBlack);
     g.setColour (legend);
     g.setFont (label (12, true));
     const auto tapeName = tapeFile == juce::File() ? juce::String ("NEW TAPE (NOT SAVED)") : tapeFile.getFileNameWithoutExtension().toUpperCase();
-    g.drawFittedText ("TAPE: " + tapeName + (tape.isDirty() ? " *" : ""), 936, 112, 262, 16, juce::Justification::left, 1);
+    g.drawFittedText ("TAPE: " + tapeName + (tape.isDirty() ? " *" : ""), 936, 146, 262, 16, juce::Justification::left, 1);
     g.setColour (darkText);
     g.setFont (label (10));
-    g.drawFittedText ("Click the label to write a title. Drag the tempo; right-click CLICK for count-in and volume.", 936, 134, 262, 40, juce::Justification::topLeft, 3);
+    g.drawFittedText ("Click the label to write a title. Drag the tempo; right-click CLICK for count-in and volume.", 936, 166, 262, 40, juce::Justification::topLeft, 3);
 }
 
 juce::Rectangle<float> TapePanel::casRect() const
@@ -720,6 +723,8 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
         tape.record();
     }
     else if (tapeMenuArea().contains (p)) showTapeMenu();
+    else if (onShowFx && (twoInputs == nullptr || twoInputs()) && fxArea (1).contains (p)) onShowFx (1, fxArea (1));
+    else if (onShowFx && fxArea (0).withWidth ((twoInputs == nullptr || twoInputs()) ? 128 : 262).contains (p)) onShowFx (0, fxArea (0).withWidth ((twoInputs == nullptr || twoInputs()) ? 128 : 262));
     else if (bounceArea().contains (p))
     {
         juce::PopupMenu m;
