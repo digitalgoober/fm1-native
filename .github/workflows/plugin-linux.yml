@@ -1,0 +1,57 @@
+# Builds FM-1 Native for 64-bit Intel/AMD Linux (VST3 and the standalone app with the 4-track) and
+# publishes it as the "plugin-linux" release.
+name: plugin-linux
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    # an older Ubuntu, so the build runs on older distributions too
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ninja-build libasound2-dev libjack-jackd2-dev libcurl4-openssl-dev \
+            libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
+            libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev
+      - name: FM-1 emulator engine (emu/, Rust)
+        run: |
+          cargo build --release --manifest-path emu/Cargo.toml
+          nm -D emu/target/release/libfm1emu.so | grep -q fw_emu_load
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --target FM1Native_VST3 FM1Native_Standalone
+      - name: Package
+        run: |
+          A=build/FM1Native_artefacts/Release
+          D="dist/FM-1 Native"
+          mkdir -p "$D"
+          cp -R "$A/VST3/FM-1 Native.vst3" "$D/"
+          mkdir -p "$D/FM-1 Native.vst3/Contents/Resources"
+          cp emu/target/release/libfm1emu.so "$D/FM-1 Native.vst3/Contents/Resources/"
+          mkdir -p "$D/FM-1 Native App"
+          cp "$A/Standalone/FM-1 Native" "$D/FM-1 Native App/"
+          cp emu/target/release/libfm1emu.so "$D/FM-1 Native App/"
+          strip "$D/FM-1 Native App/FM-1 Native" "$D/FM-1 Native.vst3/Contents/x86_64-linux/"*.so || true
+          cp INSTALL-LINUX.md "$D/INSTALL.md"
+          cp install-linux.sh "$D/"
+          chmod +x "$D/install-linux.sh" "$D/FM-1 Native App/FM-1 Native"
+          (cd dist && tar czf FM-1-Native-Linux-x64.tar.gz "FM-1 Native")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM-1-Native-Linux-x64
+          path: dist/FM-1-Native-Linux-x64.tar.gz
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view plugin-linux >/dev/null 2>&1 || gh release create plugin-linux --title "FM-1 Native for Linux (x64)" --notes "Built from the latest commit on main. See INSTALL.md inside the archive."
+          gh release upload plugin-linux dist/FM-1-Native-Linux-x64.tar.gz --clobber

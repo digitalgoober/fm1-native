@@ -1,0 +1,51 @@
+# Builds FM-1 Native for 64-bit Windows (VST3 and the standalone app with the 4-track) and publishes
+# it as the "plugin-windows" release.
+name: plugin-windows
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: FM-1 emulator engine (emu/, Rust)
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release --manifest-path emu/Cargo.toml --target x86_64-pc-windows-msvc
+          ls emu/target/x86_64-pc-windows-msvc/release/fm1emu.dll
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release --target FM1Native_VST3 FM1Native_Standalone -- /m /v:minimal
+      - name: Package
+        shell: bash
+        run: |
+          A=build/FM1Native_artefacts/Release
+          E=emu/target/x86_64-pc-windows-msvc/release/fm1emu.dll
+          D="dist/FM-1 Native"
+          mkdir -p "$D/FM-1 Native App"
+          cp -R "$A/VST3/FM-1 Native.vst3" "$D/"
+          mkdir -p "$D/FM-1 Native.vst3/Contents/Resources"
+          cp "$E" "$D/FM-1 Native.vst3/Contents/Resources/"
+          cp "$A/Standalone/FM-1 Native.exe" "$E" "$D/FM-1 Native App/"
+          cp INSTALL-WINDOWS.md "$D/INSTALL.md"
+          cp install-windows.bat "$D/"
+          cd dist && 7z a -tzip -bd FM-1-Native-Windows-x64.zip "FM-1 Native" >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM-1-Native-Windows-x64
+          path: dist/FM-1-Native-Windows-x64.zip
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view plugin-windows >/dev/null 2>&1 || gh release create plugin-windows --title "FM-1 Native for Windows (x64)" --notes "Built from the latest commit on main. See INSTALL.md inside the zip."
+          gh release upload plugin-windows dist/FM-1-Native-Windows-x64.zip --clobber
