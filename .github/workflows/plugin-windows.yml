@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -18,10 +21,12 @@ jobs:
         shell: bash
         run: |
           rustup target add x86_64-pc-windows-msvc
+          export RUSTFLAGS="-C target-feature=+crt-static"
           cargo build --release --manifest-path emu/Cargo.toml --target x86_64-pc-windows-msvc
           ls emu/target/x86_64-pc-windows-msvc/release/fm1emu.dll
       - name: Configure
-        run: cmake -B build -A x64   # the newest Visual Studio on the runner
+        # the newest Visual Studio on the runner; the C++ runtime built in, so no Visual C++ redistributable is needed
+        run: cmake -B build -A x64 -DCMAKE_POLICY_DEFAULT_CMP0091=NEW '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>'
       - name: Build
         run: cmake --build build --config Release --target FM1Native_VST3 FM1Native_Standalone -- /m /v:minimal
       - name: Package
