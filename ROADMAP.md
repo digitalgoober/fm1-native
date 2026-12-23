@@ -49,7 +49,11 @@ Steps:
 - All programs share one Tapes folder by default, so a tape shows up in every program's Open tape list.
 
 ## Later
-- Native app ports (em, 2026-12-22, after screenshots are approved): Windows and Linux apps, an Android
-  app, and Windows and Linux VST3s (all FM-1 features, no tape recorder) built in CI next to the Mac one.
-- Windows build.
+- Done 2026-12-23: Windows and Linux (x64) apps and VST3s, and an Android (arm64) app, built in CI next
+  to the Mac one (releases plugin-windows, plugin-linux, app-android). Every firmware runs on the emulator.
+- Native firmware builds for Linux, Windows and Android (ports-linux-x64, ports-windows-x64,
+  ports-android-arm64), like the Mac's ports-macos-arm64, so firmwares can run NATIVE there too.
+- A Linux arm64 build (Pi 400 / cyberdeck) of the app.
+- Android: pick a recordings folder and open tapes from elsewhere (Android's folder picker), and a fixed
+  signing key (ANDROID_KEYSTORE_B64 secret) so new builds install over old ones.
 - BeatStep Pro touch slider mapping.
