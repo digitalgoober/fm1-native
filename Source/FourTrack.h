@@ -15,14 +15,14 @@ public:
     static constexpr int chunkFrames = 1 << 16;        // ~1.4 s at 48 kHz
     static constexpr int maxChunks = 1024;             // ~23 minutes a track at 48 kHz
     static constexpr int overviewFrames = 2048;        // one peak per this many frames, for the panel
-    enum Source { fromA = 0, fromB = 1, fromBoth = 2 };
+    enum Source { fromA = 0, fromB = 1, fromBoth = 2, fromC = 3 };   // fromBoth: every FM-1 that runs, summed
 
     FourTrack();
     ~FourTrack();
 
     // the audio thread: what the FM-1s play now (stereo each) in, the tape's playback added to out
     void prepare (double sampleRate);
-    void process (const float* const* a, const float* const* b, float* const* out, int numOut, int n);
+    void process (const float* const* a, const float* const* b, const float* const* c, float* const* out, int numOut, int n);
 
     // the transport (message thread)
     void play();

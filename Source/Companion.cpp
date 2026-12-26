@@ -31,11 +31,13 @@ void BeatStepPro::remove (FM1Processor* p)
 int BeatStepPro::freeSide (const FM1Processor* except) const
 {
     const juce::ScopedLock sl (lock);
-    bool used[2] {};
+    bool used[3] {};
     for (auto* p : procs)
         if (p != except)
-            used[juce::jlimit (0, 1, p->getSide())] = true;
-    return used[0] && ! used[1] ? 1 : 0;
+            used[juce::jlimit (0, 2, p->getSide())] = true;
+    for (int s = 0; s < 3; ++s)
+        if (! used[s]) return s;
+    return 0;
 }
 
 void BeatStepPro::timerCallback()
@@ -126,17 +128,30 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
             return;
         }
 
-    // the pads (and the drum sequencer that plays them), on any other channel: notes 36-43, the top
-    // row in Arturia's map, play FM-1 A, notes 44-51, the bottom row, FM-1 B (each 8 notes up, in turn)
+    // the pads (and the drum sequencer that plays them), on any other channel (the drum track's is 10)
     const int kind = s & 0xF0;
     if (kind == 0x90 || kind == 0x80)
     {
         const int pad = a < 36 ? (int) a % 16 : (a - 36) % 16;    // 0-7 bottom row, 8-15 top row
         const bool down = kind == 0x90 && b > 0;
-        if (padKeys[pad] >= 0)
+        bool hasC = false;
+        for (auto* p : procs) hasC = hasC || p->getSide() == 2;
+        const int target = padSide.load() == 2 && ! hasC ? 0 : padSide.load();
+        if (target == 2)
+        {
+            // FM-1 C as the drum machine: each of the 16 pads its own key, C4 up to D#5, so a drum
+            // firmware gets 16 different sounds
             for (auto* p : procs)
-                if (p->getSide() == padSide.load())
+                if (p->getSide() == 2)
+                    p->companionKey (drumKeys[pad], down);
+        }
+        else if (padKeys[pad] >= 0)
+        {
+            // the little keyboard on A or B: the bottom row C to C, the top row the sharps
+            for (auto* p : procs)
+                if (p->getSide() == target)
                     p->companionKey (padKeys[pad], down);
+        }
     }
 }
 

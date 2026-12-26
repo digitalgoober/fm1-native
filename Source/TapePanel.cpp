@@ -401,9 +401,10 @@ void TapePanel::drawDeck (juce::Graphics& g)
     drawButton (g, bpmArea(), juce::String (tape.clickBpm.load(), 1) + (bsp ? " BSP" : " BPM"), false, juce::Colours::transparentBlack);
     drawButton (g, bounceArea(), bouncing.load() ? "BOUNCING" : "BOUNCE WAV", bouncing.load(), ledOrange);
     drawButton (g, tapeMenuArea(), "TAPE", false, juce::Colours::transparentBlack);
-    const bool two = twoInputs == nullptr || twoInputs();
-    drawButton (g, two ? fxArea (0) : fxArea (0).withWidth (262), two ? "FX A  /  DAC" : "FX  /  DAC", false, juce::Colours::transparentBlack);
-    if (two) drawButton (g, fxArea (1), "FX B  /  DAC", false, juce::Colours::transparentBlack);
+    for (int i = 0; i < inputs(); ++i)
+        drawButton (g, fxArea (i), inputs() == 1 ? juce::String ("FX  /  DAC") : inputs() == 2 ? "FX " + juce::String::charToString ((juce::juce_wchar) ('A' + i)) + "  /  DAC"
+                                                                                               : "FX " + juce::String::charToString ((juce::juce_wchar) ('A' + i)),
+                    false, juce::Colours::transparentBlack);
     g.setColour (legend);
     g.setFont (label (12, true));
     const auto tapeName = tapeFile == juce::File() ? juce::String ("NEW TAPE (NOT SAVED)") : tapeFile.getFileNameWithoutExtension().toUpperCase();
@@ -540,23 +541,24 @@ void TapePanel::drawButton (juce::Graphics& g, juce::Rectangle<int> ri, const ju
     g.drawText (name, t, juce::Justification::centred);
 }
 
-void TapePanel::drawSwitch (juce::Graphics& g, juce::Rectangle<int> si, const char* const* names, int pos)
+void TapePanel::drawSwitch (juce::Graphics& g, juce::Rectangle<int> si, const char* const* names, int count, int pos)
 {
     // a black slot with a grey slide in it, the positions named above
     auto s = si.toFloat();
+    const float step = s.getWidth() / (float) count;
     g.setColour (legend);
     g.setFont (label (10, true));
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < count; ++i)
     {
-        const float cx = s.getX() + 21 + (float) i * 42;
-        g.drawText (names[i], (int) cx - 21, (int) s.getY() - 15, 42, 12, juce::Justification::centred);
+        const float cx = s.getX() + step * 0.5f + (float) i * step;
+        g.drawText (names[i], (int) (cx - step * 0.5f), (int) s.getY() - 15, (int) step, 12, juce::Justification::centred);
         g.fillRect (cx - 0.5f, s.getY() - 3, 1.0f, 2.0f);
     }
     g.setColour (juce::Colours::black.withAlpha (0.3f));
     g.fillRoundedRectangle (s.translated (0, 1).expanded (1), 3);
     g.setColour (slot);
     g.fillRoundedRectangle (s, 3);
-    auto knob = juce::Rectangle<float> (24, s.getHeight() + 2).withCentre ({ s.getX() + 21 + (float) pos * 42, s.getCentreY() });
+    auto knob = juce::Rectangle<float> (count > 3 ? 20.0f : 24.0f, s.getHeight() + 2).withCentre ({ s.getX() + step * 0.5f + (float) pos * step, s.getCentreY() });
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xffcfcbc3), 0, knob.getY(), juce::Colour (0xff8d8982), 0, knob.getBottom(), false));
     g.fillRoundedRectangle (knob, 2);
     g.setColour (juce::Colours::black.withAlpha (0.4f));
@@ -603,17 +605,22 @@ void TapePanel::drawStrip (juce::Graphics& g, int t)
     rule (s.getY() + 80);
 
     // INPUT and MODE switches
-    const char* src[] = { "A", "B", "A+B" };
+    const bool three = inputs() == 3;
+    const char* src2[] = { "A", "B", "A+B" };
+    const char* src3[] = { "A", "B", "C", "ALL" };
     const char* modes[] = { "ST", "MONO", "L/R" };
+    const auto positions = srcPositions();
+    int srcPos = 0;
+    for (int i = 0; i < (int) positions.size(); ++i) if (positions[(size_t) i] == tape.getSource (t)) srcPos = i;
     g.setColour (legend);
     g.setFont (label (12, true));
     g.drawText ("INPUT", (int) s.getX() + 12, (int) s.getY() + 102, 60, 14, juce::Justification::left);
-    drawSwitch (g, srcSlot (t), src, tape.getSource (t));
+    drawSwitch (g, srcSlot (t), three ? src3 : src2, (int) positions.size(), srcPos);
     g.setColour (legend);
     g.setFont (label (12, true));
     g.drawText ("MODE", (int) s.getX() + 12, (int) s.getY() + 148, 60, 14, juce::Justification::left);
     const int m = tape.getMode (t);
-    drawSwitch (g, modeSlot (t), modes, m <= 1 ? m : 2);
+    drawSwitch (g, modeSlot (t), modes, 3, m <= 1 ? m : 2);
     if (m >= 2)
     {
         g.setColour (legend.withAlpha (0.8f));
@@ -734,8 +741,11 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
     }
     else if (tapeMenuArea().contains (p)) showTapeMenu();
     else if (limiterArea().contains (p)) { tape.limiterOn = ! tape.limiterOn.load(); if (onMasterChange) onMasterChange(); repaint(); }
-    else if (onShowFx && (twoInputs == nullptr || twoInputs()) && fxArea (1).contains (p)) onShowFx (1, fxArea (1));
-    else if (onShowFx && fxArea (0).withWidth ((twoInputs == nullptr || twoInputs()) ? 128 : 262).contains (p)) onShowFx (0, fxArea (0).withWidth ((twoInputs == nullptr || twoInputs()) ? 128 : 262));
+    else if (onShowFx && fxArea (0).getUnion (fxArea (inputs() - 1)).contains (p))
+    {
+        for (int i = 0; i < inputs(); ++i)
+            if (fxArea (i).contains (p)) onShowFx (i, fxArea (i));
+    }
     else if (bounceArea().contains (p))
     {
         juce::PopupMenu m;
@@ -751,11 +761,11 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
     else
         for (int t = 0; t < FourTrack::numTracks; ++t)
         {
+            const auto positions = srcPositions();
+            for (int s = 0; s < (int) positions.size(); ++s)
+                if (srcButton (t, s).contains (p) && ! popup) setSource (t, positions[(size_t) s]);
             for (int s = 0; s < 3; ++s)
-            {
-                if (srcButton (t, s).contains (p) && ! popup) setSource (t, s);
                 if (modeButton (t, s).contains (p) && ! popup) setMode (t, s);
-            }
             const int partner = tape.getMode (t) >= 2 ? (t ^ 1) : -1;     // a pair arms together
             if (armArea (t).contains (p)) { const bool on = ! tape.isArmed (t); tape.setArmed (t, on); if (partner >= 0) tape.setArmed (partner, on); }
             else if (muteArea (t).contains (p)) tape.setMuted (t, ! tape.isMuted (t));
@@ -894,7 +904,7 @@ void TapePanel::applyMeta (const juce::String& text)
         const int t = e->getIntAttribute ("n") - 1;
         if (t < 0 || t >= FourTrack::numTracks) continue;
         auto& k = strips[(size_t) t];
-        tape.setSource (t, juce::jlimit (0, 2, e->getIntAttribute ("source")));
+        tape.setSource (t, juce::jlimit (0, 3, e->getIntAttribute ("source")));
         tape.setMode (t, juce::jlimit (0, 3, e->getIntAttribute ("mode")));
         k.trim.setValue (e->getDoubleAttribute ("trim", 0.0), juce::sendNotificationSync);
         k.vol.setValue (e->getDoubleAttribute ("level", 0.8), juce::sendNotificationSync);

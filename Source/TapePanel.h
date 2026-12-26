@@ -17,7 +17,7 @@ public:
     std::function<double()> externalBpm;              // the BeatStep Pro's tempo when its clock runs, else 0
     std::function<void (const juce::String&)> onTitleChange;
     std::function<void (int fm, juce::Rectangle<int> area)> onShowFx;   // DAC and multi-FX of an input, printed onto the tape
-    std::function<bool()> twoInputs;
+    std::function<int()> numInputs;     // how many FM-1s run (1-3)
     std::function<void()> onMasterChange;
     void setTitle (const juce::String& t) { title = t; repaint(); }
     // tapes: each saved in its own folder under the recordings folder's "Tapes"
@@ -53,7 +53,11 @@ private:
     juce::Rectangle<int> bounceArea() const     { return { 936, 74, 128, 28 }; }
     juce::Rectangle<int> tapeMenuArea() const   { return { 1070, 74, 128, 28 }; }
     juce::Rectangle<int> limiterArea() const    { return { 990, 680, 84, 22 }; }
-    juce::Rectangle<int> fxArea (int i) const   { return { 936 + i * 134, 108, i == 0 ? 128 : 128, 28 }; }
+    juce::Rectangle<int> fxArea (int i) const
+    {
+        const int n = inputs(), w = (262 - (n - 1) * 6) / n;
+        return { 936 + i * (w + 6), 108, w, 28 };
+    }
 
     // the strips, laid out like a portastudio's channel: TRIM, the INPUT and MODE switches, EQ, PAN,
     // REC / MUTE / SOLO and the fader in its well beside the meter
@@ -61,7 +65,10 @@ private:
     juce::Rectangle<int> masterArea() const     { return { 950, 262, 270, 446 }; }
     juce::Rectangle<int> srcSlot (int t) const  { auto r = strip (t); return { r.getX() + 76, r.getY() + 100, 126, 18 }; }
     juce::Rectangle<int> modeSlot (int t) const { auto r = strip (t); return { r.getX() + 76, r.getY() + 146, 126, 18 }; }
-    juce::Rectangle<int> srcButton (int t, int s) const  { auto r = srcSlot (t);  return { r.getX() + s * 42, r.getY() - 18, 42, 38 }; }
+    int inputs() const { return numInputs ? juce::jlimit (1, 3, numInputs()) : 2; }
+    // the INPUT switch's positions: A B A+B, or A B C ALL with three FM-1s
+    std::vector<int> srcPositions() const { return inputs() == 3 ? std::vector<int> { 0, 1, 3, 2 } : std::vector<int> { 0, 1, 2 }; }
+    juce::Rectangle<int> srcButton (int t, int s) const  { auto r = srcSlot (t); const int w = r.getWidth() / (int) srcPositions().size(); return { r.getX() + s * w, r.getY() - 18, w, 38 }; }
     juce::Rectangle<int> modeButton (int t, int s) const { auto r = modeSlot (t); return { r.getX() + s * 42, r.getY() - 18, 42, 38 }; }
     juce::Rectangle<int> armArea (int t) const  { auto r = strip (t); return { r.getX() + 112, r.getY() + 184, 98, 22 }; }
     juce::Rectangle<int> muteArea (int t) const { auto r = strip (t); return { r.getX() + 112, r.getY() + 210, 47, 22 }; }
@@ -70,7 +77,7 @@ private:
     juce::Rectangle<int> meterArea (int t) const { auto r = strip (t); return { r.getX() + 192, r.getY() + 254, 12, 170 }; }
     void setMode (int t, int which);    // 0 stereo, 1 mono, 2 the L / R pair with its neighbour
     void setSource (int t, int s);
-    void drawSwitch (juce::Graphics&, juce::Rectangle<int> slot, const char* const* names, int pos);
+    void drawSwitch (juce::Graphics&, juce::Rectangle<int> slot, const char* const* names, int count, int pos);
     void drawButton (juce::Graphics&, juce::Rectangle<int>, const juce::String&, bool on, juce::Colour led);
 
     FourTrack& tape;

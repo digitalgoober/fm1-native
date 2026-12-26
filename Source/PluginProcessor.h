@@ -83,7 +83,7 @@ public:
     // the BeatStep Pro companion (Companion.h): which FM-1 this instance is, A (0) or B (1)
     juce::SharedResourcePointer<BeatStepPro> beatstep;
     int getSide() const { return side.load(); }
-    void setSide (int s) { side.store (juce::jlimit (0, 1, s)); }
+    void setSide (int s) { side.store (juce::jlimit (0, 2, s)); }   // 0 A, 1 B, 2 C
     // the panel's skin (Skins.h): one of M-VAVE's stock finishes, kept with this FM-1's state
     int getSkin() const { return skin.load(); }
     void setSkin (int s) { skin.store (s); }

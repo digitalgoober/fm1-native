@@ -13,8 +13,9 @@ class FM1Processor;
 //   Its pads (and drum sequencer) on any other channel are a keyboard on one FM-1's keys (A until
 //   another instance takes them): the bottom row (notes 36-43) C D E F G A B C from C4, the top row
 //   (44-51) the sharps.
-//   Its clock, PLAY and STOP drive both FM-1s whenever the host's transport isn't running.
-// Each instance is FM-1 A or FM-1 B (its "side"); a new instance takes whichever side is free.
+//   With an FM-1 C they can play C instead (the default with three), as a drum machine: a key per pad.
+//   Its clock, PLAY and STOP drive every FM-1 whenever the host's transport isn't running.
+// Each instance is FM-1 A, B or C (its "side"); a new instance takes whichever side is free.
 class BeatStepPro : private juce::MidiInputCallback, private juce::Timer
 {
 public:
@@ -44,6 +45,9 @@ public:
     // the pads are a little keyboard on the FM-1's own keys (every firmware plays those): the bottom
     // row C D E F G A B C from C4, the top row the sharps above them (-1: no key, between E-F and B-C)
     static constexpr int padKeys[16] = { 7, 9, 11, 12, 14, 16, 18, 19,  8, 10, -1, 13, 15, 17, -1, 20 };
+    // the pads' side can also be 2, FM-1 C, the drum machine: one key per pad in a row, C4 to D#5
+    static constexpr int drumKeys[16] = { 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 };
+    static constexpr int drumChannel = 10;
     int getPadSide() const { return padSide.load(); }
     void setPadSide (int s) { padSide.store (s); }
     // what knob 1-8 of a row does (FwEncoder roles, 7 = MASTER)

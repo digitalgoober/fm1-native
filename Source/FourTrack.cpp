@@ -118,7 +118,7 @@ void FourTrack::clickAt (juce::int64 frame, double fpb, float* const* out, int n
     for (int ch = 0; ch < numOut; ++ch) out[ch][i] += v;
 }
 
-void FourTrack::process (const float* const* a, const float* const* b, float* const* out, int numOut, int n)
+void FourTrack::process (const float* const* a, const float* const* b, const float* const* c3, float* const* out, int numOut, int n)
 {
     if (! playing.load()) return;
     const double fpb = framesPerBeat();
@@ -164,7 +164,7 @@ void FourTrack::process (const float* const* a, const float* const* b, float* co
                 auto* dst = t.chunks[(size_t) c] + (size_t) (f % chunkFrames) * 2;
                 float in[2];
                 for (int ch = 0; ch < 2; ++ch)
-                    in[ch] = (src == fromA ? a[ch][i] : src == fromB ? b[ch][i] : a[ch][i] + b[ch][i]) * trimGain;
+                    in[ch] = (src == fromA ? a[ch][i] : src == fromB ? b[ch][i] : src == fromC ? c3[ch][i] : a[ch][i] + b[ch][i] + c3[ch][i]) * trimGain;
                 // mono and paired tracks hold the same signal on both sides, so PAN places them
                 if (mode == mono) in[0] = in[1] = 0.5f * (in[0] + in[1]);
                 else if (mode == leftOnly) in[1] = in[0];

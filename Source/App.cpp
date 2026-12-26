@@ -1,5 +1,5 @@
-// The FM-1 Native app (the standalone build): one FM-1, or two side by side (A and B), each with its
-// own firmware, controller and MIDI channel, mixed to one audio output. Each FM-1 is a full plugin
+// The FM-1 Native app (the standalone build): one, two or three FM-1s (A, B and C), each with its
+// own firmware, controller, MIDI channel and effects, mixed to one audio output. Each FM-1 is a full plugin
 // instance, so the BeatStep Pro companion, the VIBE FM Link controllers and the Firmware Hub all work
 // as they do in a host.
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -24,15 +24,21 @@ juce::PropertiesFile::Options settingsOptions()
     return o;
 }
 
-// Both FM-1s into one stereo output: a processor of its own (with a stereo bus, so the audio player
-// gives it the device's outputs) that runs A and B and adds them up
+constexpr int maxFm = 3;
+inline juce::String fmName (int i) { return juce::String ("FM-1 ") + juce::String::charToString ((juce::juce_wchar) ('A' + i)); }
+
+// The FM-1s into one stereo output: a processor of its own (with a stereo bus, so the audio player
+// gives it the device's outputs) that runs A, B and C and adds them up
 class Mixer : public juce::AudioProcessor
 {
 public:
-    Mixer (FM1Processor& a, FM1Processor& b, FourTrack& t, FxChain* f)
-        : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)), fm { &a, &b }, tape (t), fx (f) {}
+    Mixer (FM1Processor* const* f, FourTrack& t, FxChain* x)
+        : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)), tape (t), fx (x)
+    {
+        for (int i = 0; i < maxFm; ++i) fm[i] = f[i];
+    }
 
-    std::atomic<bool> two { true };
+    std::atomic<int> count { 2 };    // how many run
 
     void prepareToPlay (double rate, int block) override
     {
@@ -43,37 +49,41 @@ public:
         }
         for (auto& b : bufs) b.setSize (2, juce::jmax (block, 4096));
         tape.prepare (rate);
-        for (int i = 0; i < 2; ++i) fx[i].prepare (rate, block);
+        for (int i = 0; i < maxFm; ++i) fx[i].prepare (rate, block);
     }
     void releaseResources() override { for (auto* p : fm) p->releaseResources(); }
     bool isBusesLayoutSupported (const BusesLayout& l) const override
     {
         return l.getMainInputChannelSet().isDisabled() && ! l.getMainOutputChannelSet().isDisabled();
     }
-    // A and B live, each also to the 4-track (which records them and adds its playback)
+    // each FM-1 live, through its own effects, and each also to the 4-track (which records them and
+    // adds its playback)
     void processBlock (juce::AudioBuffer<float>& out, juce::MidiBuffer&) override
     {
         const int n = out.getNumSamples();
         out.clear();
         for (auto& b : bufs) if (b.getNumSamples() < n) b.setSize (2, n, false, false, true);
-        for (int i = 0; i < 2; ++i)
+        const int running = juce::jlimit (1, maxFm, count.load());
+        const float* ins[maxFm][2];
+        for (int i = 0; i < maxFm; ++i)
         {
             juce::AudioBuffer<float> b (bufs[i].getArrayOfWritePointers(), 2, n);
             b.clear();
-            if (i == 0 || two.load())
+            if (i < running)
             {
                 juce::MidiBuffer none;
                 fm[i]->processBlock (b, none);
-                // its DAC model and effects, heard live and recorded by the 4-track
-                // delays follow the BeatStep Pro's clock when it runs, else 120
+                // delays and slicers follow the BeatStep Pro's clock when it runs, else the host's (120)
                 const double bsp = fm[i]->beatstep->getBpm();
                 fx[i].bpm = bsp > 0.0 ? bsp : fm[i]->getHostBpm();
                 fx[i].process (b.getWritePointer (0), b.getWritePointer (1), n);
                 for (int ch = 0; ch < out.getNumChannels(); ++ch)
                     out.addFrom (ch, 0, b, juce::jmin (ch, 1), 0, n);
             }
+            ins[i][0] = bufs[i].getReadPointer (0);
+            ins[i][1] = bufs[i].getReadPointer (1);
         }
-        tape.process (bufs[0].getArrayOfReadPointers(), bufs[1].getArrayOfReadPointers(), out.getArrayOfWritePointers(), out.getNumChannels(), n);
+        tape.process (ins[0], ins[1], ins[2], out.getArrayOfWritePointers(), out.getNumChannels(), n);
         tape.limitMaster (out.getArrayOfWritePointers(), out.getNumChannels(), n);
         for (int ch = 0; ch < juce::jmin (2, out.getNumChannels()); ++ch)
             tape.outPeak[ch].store (juce::jmax (tape.outPeak[ch].load(), out.getMagnitude (ch, 0, n)));
@@ -94,10 +104,10 @@ public:
     void setStateInformation (const void*, int) override {}
 
 private:
-    FM1Processor* fm[2];
+    FM1Processor* fm[maxFm];
     FourTrack& tape;
     FxChain* fx;
-    juce::AudioBuffer<float> bufs[2];
+    juce::AudioBuffer<float> bufs[maxFm];
 };
 
 class Engine
@@ -105,13 +115,13 @@ class Engine
 public:
     Engine()
     {
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < maxFm; ++i)
         {
             own[i].reset (dynamic_cast<FM1Processor*> (createPluginFilter()));
             own[i]->setSide (i);
             fm[i] = own[i].get();
         }
-        mixer = std::make_unique<Mixer> (*fm[0], *fm[1], tape, fx);
+        mixer = std::make_unique<Mixer> (fm, tape, fx);
         player.setProcessor (mixer.get());
     }
 
@@ -129,15 +139,15 @@ public:
         devices.addAudioCallback (&player);
     }
 
-    void setTwo (bool on) { mixer->two.store (on); }
+    void setCount (int n) { mixer->count.store (n); }
 
     juce::AudioDeviceManager devices;
-    FM1Processor* fm[2] {};
+    FM1Processor* fm[maxFm] {};
     FourTrack tape;
-    FxChain fx[2];
+    FxChain fx[maxFm];
 
 private:
-    std::unique_ptr<FM1Processor> own[2];
+    std::unique_ptr<FM1Processor> own[maxFm];
     std::unique_ptr<Mixer> mixer;
     juce::AudioProcessorPlayer player;
 };
@@ -148,26 +158,29 @@ public:
     AppContent()
     {
         settings = std::make_unique<juce::PropertiesFile> (settingsOptions());
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < maxFm; ++i)
         {
+            const juce::String ab = juce::String::charToString ((juce::juce_wchar) ('A' + i));
             juce::MemoryBlock mb;
-            if (mb.fromBase64Encoding (settings->getValue (i == 0 ? "stateA" : "stateB")) && mb.getSize() > 0)
+            if (mb.fromBase64Encoding (settings->getValue ("state" + ab)) && mb.getSize() > 0)
                 engine.fm[i]->setStateInformation (mb.getData(), (int) mb.getSize());
             engine.fm[i]->setSide (i);
             editor[i].reset (dynamic_cast<FM1Editor*> (engine.fm[i]->createEditorIfNeeded()));
             editor[i]->setFixedScale (true);
             addChildComponent (*editor[i]);
+            engine.fx[i].fromString (settings->getValue ("fx" + ab));
+            // its effects, in a strip above it
+            strip[i] = std::make_unique<FxPanel> (engine.fx[i], fmName (i) + " FX", [this] { fxDirty = true; });
+            addChildComponent (*strip[i]);
         }
-        two = settings->getBoolValue ("two", true);
+        count = juce::jlimit (1, maxFm, settings->getIntValue ("count", settings->getBoolValue ("two", true) ? 2 : 1));
         view = settings->getIntValue ("view", 2);
-        engine.fx[0].fromString (settings->getValue ("fxA"));
-        engine.fx[1].fromString (settings->getValue ("fxB"));
         tapePanel.recordingsFolder = [this] { return recordFolder(); };
         tapePanel.externalBpm = [this] { return engine.fm[0]->beatstep->getBpm(); };
         tapePanel.setTitle (settings->getValue ("tapeTitle", "FM-1 native sessions"));
         tapePanel.onTitleChange = [this] (const juce::String& t) { settings->setValue ("tapeTitle", t); };
         tapePanel.onShowFx = [this] (int i, juce::Rectangle<int> r) { showFx (i, getLocalArea (&tapePanel, r)); };
-        tapePanel.twoInputs = [this] { return two; };
+        tapePanel.numInputs = [this] { return count; };
         tapePanel.onTapeChange = [this] (const juce::File& f) { settings->setValue ("tape", f.getFullPathName()); };
         engine.tape.clickOn = settings->getBoolValue ("click", false);
         engine.tape.countIn = settings->getBoolValue ("countIn", true);
@@ -178,7 +191,7 @@ public:
         // the tape that was loaded last time (once the device has set the rate)
         if (auto last = juce::File (settings->getValue ("tape")); settings->getValue ("tape").isNotEmpty() && last.existsAsFile())
             tapePanel.openTape (last);
-        engine.setTwo (two);
+        engine.setCount (count);
         layout();
         setSize (1280, 800);
         startTimer (10000);
@@ -188,8 +201,9 @@ public:
     {
         tapePanel.saveIfDirty();
         save();
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < maxFm; ++i)
         {
+            strip[i].reset();
             editor[i].reset();
         }
     }
@@ -198,35 +212,50 @@ public:
 
     void save()
     {
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < maxFm; ++i)
         {
+            const juce::String ab = juce::String::charToString ((juce::juce_wchar) ('A' + i));
             juce::MemoryBlock mb;
             engine.fm[i]->getStateInformation (mb);
-            settings->setValue (i == 0 ? "stateA" : "stateB", mb.toBase64Encoding());
+            settings->setValue ("state" + ab, mb.toBase64Encoding());
+            settings->setValue ("fx" + ab, engine.fx[i].toString());
         }
-        settings->setValue ("two", two);
+        settings->setValue ("count", count);
+        settings->setValue ("two", count > 1);
         settings->setValue ("view", view);
         settings->setValue ("click", engine.tape.clickOn.load());
         settings->setValue ("countIn", engine.tape.countIn.load());
         settings->setValue ("clickBpm", engine.tape.clickBpm.load());
-        settings->setValue ("fxA", engine.fx[0].toString());
-        settings->setValue ("fxB", engine.fx[1].toString());
         if (auto xml = engine.devices.createStateXml())
             settings->setValue ("audio", xml.get());
         settings->saveIfNeeded();
     }
 
     static constexpr int barH = 40;
-    juce::Rectangle<int> oneArea() const   { return { 16, 7, 70, 26 }; }
-    juce::Rectangle<int> twoArea() const   { return { 86, 7, 90, 26 }; }
-    // the view tabs: A, B, A + B and 4-TRACK with two FM-1s; FM-1 and 4-TRACK with one
-    struct Tab { juce::Rectangle<int> r; const char* name; int view; };
+    juce::Rectangle<int> countArea (int n) const { return { 16 + (n - 1) * 70, 7, 70, 26 }; }   // ONE, TWO, THREE
+    // the view tabs: A, B, (C,) ALL and 4-TRACK with two or three FM-1s; FM-1 and 4-TRACK with one.
+    // Views: 0 A, 1 B, 4 C, 2 all of them, 3 the 4-track
+    struct Tab { juce::Rectangle<int> r; juce::String name; int view; };
     std::vector<Tab> tabs() const
     {
-        if (two) return { { { 210, 7, 50, 26 }, "A", 0 }, { { 260, 7, 50, 26 }, "B", 1 }, { { 310, 7, 70, 26 }, "A + B", 2 }, { { 380, 7, 90, 26 }, "4-TRACK", 3 } };
-        return { { { 210, 7, 70, 26 }, "FM-1", 0 }, { { 280, 7, 90, 26 }, "4-TRACK", 3 } };
+        std::vector<Tab> t;
+        int x = 250;
+        auto add = [&] (const juce::String& n, int v, int w) { t.push_back ({ { x, 7, w, 26 }, n, v }); x += w; };
+        if (count == 1) { add ("FM-1", 0, 70); add ("4-TRACK", 3, 90); return t; }
+        add ("A", 0, 50); add ("B", 1, 50);
+        if (count == 3) add ("C", 4, 50);
+        add (count == 3 ? "ALL" : "A + B", 2, 70);
+        add ("4-TRACK", 3, 90);
+        return t;
     }
     bool tapeView() const { return view == 3; }
+    // which FM-1s show in this view
+    bool shows (int i) const
+    {
+        if (tapeView() || i >= count) return false;
+        if (count == 1) return i == 0;
+        return view == 2 || (view == 0 && i == 0) || (view == 1 && i == 1) || (view == 4 && i == 2);
+    }
     juce::Rectangle<int> audioArea() const { return { getWidth() - 116, 7, 100, 26 }; }
 
     void paint (juce::Graphics& g) override
@@ -245,29 +274,19 @@ public:
             g.setFont (Theme::mono (12.0f));
             g.drawText (t, r, juce::Justification::centred);
         };
-        seg (oneArea(), "ONE", ! two);
-        seg (twoArea(), "TWO FM-1s", two);
+        const char* counts[] = { "ONE", "TWO", "THREE" };
+        for (int n = 1; n <= maxFm; ++n) seg (countArea (n), counts[n - 1], count == n);
         for (auto& t : tabs())
-            seg (t.r, t.name, t.view == 3 ? tapeView() : two ? view == t.view : ! tapeView());
+            seg (t.r, t.name, t.view == 3 ? tapeView() : count > 1 ? view == t.view : ! tapeView());
         seg (audioArea(), "SETTINGS", false);
-        if (two && view == 2 && ! tapeView())
-        {
-            g.setColour (Theme::ink);
-            g.setFont (Theme::mono (11.0f));
-            for (int i = 0; i < 2; ++i)
-                if (editor[i]->isVisible())
-                {
-                    auto b = editor[i]->getBoundsInParent();
-                    g.drawText (i == 0 ? "FM-1 A" : "FM-1 B", b.getX(), b.getY() - 18, 200, 16, juce::Justification::bottomLeft);
-                }
-        }
     }
 
     void mouseUp (const juce::MouseEvent& e) override
     {
         auto p = e.getPosition();
-        if (oneArea().contains (p)) { two = false; engine.setTwo (false); }
-        else if (twoArea().contains (p)) { two = true; engine.setTwo (true); }
+        if (countArea (1).contains (p)) setCount (1);
+        else if (countArea (2).contains (p)) setCount (2);
+        else if (countArea (3).contains (p)) setCount (3);
         else if (audioArea().contains (p)) { showSettingsMenu(); return; }
         else if (const auto ts = tabs(); std::any_of (ts.begin(), ts.end(), [&] (const Tab& t) { return t.r.contains (p); }))
         {
@@ -281,6 +300,19 @@ public:
 
     void resized() override { layout(); }
 
+    void setCount (int n)
+    {
+        if (n == count) return;
+        count = n;
+        engine.setCount (n);
+        // with three, the BeatStep Pro's drum sequencer and pads play C, as a drum machine
+        if (n == 3) engine.fm[0]->beatstep->setPadSide (2);
+        else if (engine.fm[0]->beatstep->getPadSide() >= n) engine.fm[0]->beatstep->setPadSide (0);
+        if (view == 4 && n < 3) view = 2;
+        if (n == 1 && view != 3) view = 0;
+        save();
+    }
+
 private:
     // each FM-1's editor is 1240 x 720; it's scaled so that the 240 x 240 screen lands on whole device
     // pixels when it can be, else just to fit
@@ -289,28 +321,39 @@ private:
         if (editor[0] == nullptr) return;
         auto area = getLocalBounds().withTrimmedTop (barH);
         area = area.reduced (10);
-        const bool showA = ! tapeView() && (! two || view != 1), showB = ! tapeView() && two && view != 0;
         tapePanel.setVisible (tapeView());
-        editor[0]->setVisible (showA);
-        editor[1]->setVisible (showB);
+        std::vector<int> shown;
+        for (int i = 0; i < maxFm; ++i)
+        {
+            editor[i]->setVisible (shows (i));
+            strip[i]->setVisible (shows (i));
+            strip[i]->setTitle (count == 1 ? juce::String ("FM-1 FX") : fmName (i) + " FX");
+            if (shows (i)) shown.push_back (i);
+        }
         const double ds = juce::jmax (1.0, (double) juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale);
         const int W = FM1Editor::baseW, H = FM1Editor::baseH;
+        // an FM-1 and its effects strip above it, as one unit
+        constexpr int gap = 8;
+        const int UH = H + FxPanel::stripH + gap;
 
         auto fit = [&] (juce::Rectangle<int> r) -> float
         {
-            const double fmax = juce::jmin ((double) r.getWidth() / W, (double) r.getHeight() / H);
+            const double fmax = juce::jmin ((double) r.getWidth() / W, (double) r.getHeight() / UH);
             const int m = (int) std::floor (fmax * ds);    // device pixels per screen pixel
             return m >= 1 ? (float) (m / ds) : (float) juce::jmax (0.1, fmax);
         };
-        auto place = [&] (juce::Component& ed, juce::Rectangle<int> r)
+        auto place = [&] (int i, juce::Rectangle<int> r)
         {
             const float f = fit (r);
             const float x = std::round ((float) r.getX() + ((float) r.getWidth() - W * f) * 0.5f);
-            const float y = std::round ((float) r.getY() + ((float) r.getHeight() - H * f) * 0.5f);
-            ed.setTopLeftPosition (0, 0);
-            ed.setTransform (juce::AffineTransform::scale (f).translated (x, y));
+            const float y = std::round ((float) r.getY() + ((float) r.getHeight() - UH * f) * 0.5f);
+            strip[i]->setTopLeftPosition (0, 0);
+            strip[i]->setTransform (juce::AffineTransform::scale (f).translated (x, y));
+            editor[i]->setTopLeftPosition (0, 0);
+            editor[i]->setTransform (juce::AffineTransform::scale (f).translated (x, std::round (y + (FxPanel::stripH + gap) * f)));
         };
         static_assert (TapePanel::baseW == FM1Editor::baseW && TapePanel::baseH == FM1Editor::baseH, "the 4-track is drawn at the FM-1's size");
+        static_assert (FxPanel::stripW == FM1Editor::baseW, "the effects strip is as wide as the FM-1");
         if (tapeView())
         {
             // no pixel screen to keep sharp: the deck fills the window
@@ -319,18 +362,26 @@ private:
             tapePanel.setTransform (juce::AffineTransform::scale (f).translated (std::round ((float) area.getX() + ((float) area.getWidth() - W * f) * 0.5f),
                                                                                  std::round ((float) area.getY() + ((float) area.getHeight() - H * f) * 0.5f)));
         }
-        else if (showA && showB)
+        else if (! shown.empty())
         {
-            // side by side or stacked, whichever shows them bigger
-            auto sideA = area.withWidth (area.getWidth() / 2), sideB = area.withTrimmedLeft (area.getWidth() / 2);
-            auto topA = area.withHeight (area.getHeight() / 2).withTrimmedTop (18), topB = area.withTrimmedTop (area.getHeight() / 2).withTrimmedTop (18);
-            sideA = sideA.withTrimmedTop (18); sideB = sideB.withTrimmedTop (18);
-            if (fit (sideA) >= fit (topA)) { place (*editor[0], sideA.reduced (4, 0)); place (*editor[1], sideB.reduced (4, 0)); }
-            else { place (*editor[0], topA); place (*editor[1], topB); }
-        }
-        else if (showA || showB)
-        {
-            place (*editor[showA ? 0 : 1], area);
+            // in a grid of whichever shape shows them biggest: side by side, stacked, or two over one
+            const int n = (int) shown.size();
+            int bestCols = 1; float best = -1;
+            for (int cols = 1; cols <= n; ++cols)
+            {
+                const int rows = (n + cols - 1) / cols;
+                const float f = fit (juce::Rectangle<int> (0, 0, area.getWidth() / cols, area.getHeight() / rows));
+                if (f > best + 1e-4f) { best = f; bestCols = cols; }
+            }
+            const int rows = (n + bestCols - 1) / bestCols;
+            const int cw = area.getWidth() / bestCols, rh = area.getHeight() / rows;
+            for (int k = 0; k < n; ++k)
+            {
+                const int row = k / bestCols, col = k % bestCols;
+                const int inRow = juce::jmin (bestCols, n - row * bestCols);
+                const int x0 = area.getX() + (area.getWidth() - inRow * cw) / 2;    // a short last row sits centred
+                place (shown[(size_t) k], juce::Rectangle<int> (x0 + col * cw, area.getY() + row * rh, cw, rh).reduced (n > 1 ? 4 : 0, 0));
+            }
         }
         repaint();
     }
@@ -355,12 +406,12 @@ private:
        #endif
         m.addItem (4, "Show recordings folder");
         m.addSeparator();
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < count; ++i)
         {
             juce::PopupMenu sk;
             for (int k = 0; k < (int) stockSkins().size(); ++k)
                 sk.addItem (100 + i * 10 + k, stockSkins()[(size_t) k].name, true, engine.fm[i]->getSkin() == k);
-            m.addSubMenu (i == 0 ? "Skin: FM-1 A" : "Skin: FM-1 B", sk);
+            m.addSubMenu ("Skin: " + (count == 1 ? juce::String ("FM-1") : fmName (i)), sk);
         }
         juce::Component::SafePointer<AppContent> self (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (audioArea())), [self] (int r)
@@ -381,7 +432,7 @@ private:
 
     void showFx (int i, juce::Rectangle<int> target)
     {
-        auto panel = std::make_unique<FxPanel> (engine.fx[i], two ? (i == 0 ? "FM-1 A: DAC AND FX" : "FM-1 B: DAC AND FX") : "FM-1: DAC AND FX", [] {});
+        auto panel = std::make_unique<FxPanel> (engine.fx[i], count == 1 ? juce::String ("FM-1 FX") : fmName (i) + " FX", [] {});
         juce::CallOutBox::launchAsynchronously (std::move (panel), target, this);
     }
 
@@ -415,11 +466,13 @@ private:
 
     Engine engine;
     std::unique_ptr<juce::PropertiesFile> settings;
-    std::unique_ptr<FM1Editor> editor[2];
+    std::unique_ptr<FM1Editor> editor[maxFm];
+    std::unique_ptr<FxPanel> strip[maxFm];
+    bool fxDirty = false;
     TapePanel tapePanel { engine.tape };
     std::unique_ptr<juce::FileChooser> chooser;
-    bool two = true;
-    int view = 2;    // 0 A, 1 B, 2 A + B, 3 the 4-track
+    int count = 2;
+    int view = 2;    // 0 A, 1 B, 4 C, 2 all of them, 3 the 4-track
 };
 
 class MainWindow : public juce::DocumentWindow

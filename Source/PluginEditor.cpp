@@ -238,7 +238,10 @@ void FM1Editor::showSideMenu()
     m.addSectionHeader ("BeatStep Pro companion");
     m.addItem (1, "This is FM-1 A (sequencer 1, top row of knobs)", true, proc.getSide() == 0);
     m.addItem (2, "This is FM-1 B (sequencer 2, bottom row of knobs)", true, proc.getSide() == 1);
-    m.addItem (5, "Its pads play this FM-1 (bottom row C to C, top row the sharps)", true, bsp.getPadSide() == proc.getSide());
+    m.addItem (6, "This is FM-1 C (the drum sequencer and the pads)", true, proc.getSide() == 2);
+    m.addItem (5, proc.getSide() == 2 ? "Its pads and drum sequencer play this FM-1 as a drum machine (a key per pad, C4 to D#5)"
+                                       : "Its pads and drum sequencer play this FM-1 (bottom row C to C, top row the sharps)",
+               true, bsp.getPadSide() == proc.getSide());
     m.addSeparator();
     m.addItem (3, bsp.getTeachStep() >= 0 ? "Stop teaching" : "Teach its knobs: turn knobs 1 to 16 in order (once)");
     m.addItem (4, "Its knobs: Arturia's factory CCs");
@@ -246,6 +249,7 @@ void FM1Editor::showSideMenu()
     {
         auto& b = *proc.beatstep;
         if (r == 1 || r == 2) proc.setSide (r - 1);
+        else if (r == 6) proc.setSide (2);
         else if (r == 3) { if (b.getTeachStep() >= 0) b.cancelTeach(); else b.teach(); }
         else if (r == 4) b.resetKnobs();
         else if (r == 5) b.setPadSide (proc.getSide());
@@ -322,7 +326,7 @@ void FM1Editor::Content::paint (juce::Graphics& g)
         g.setColour (bsp ? Theme::orange : Theme::rule);
         g.fillEllipse ((float) sa.getX() + 8, (float) sa.getCentreY() - 3, 6, 6);
         g.setColour (Theme::ink);
-        g.drawText (juce::String ("FM-1 ") + (p.getSide() == 0 ? "A" : "B"), sa.withTrimmedLeft (14), juce::Justification::centred);
+        g.drawText (juce::String ("FM-1 ") + juce::String::charToString ((juce::juce_wchar) ('A' + p.getSide())), sa.withTrimmedLeft (14), juce::Justification::centred);
     }
 
     // this instance's own controller (an FM-1 with VIBE FM Link...), and its MIDI channel
@@ -394,9 +398,13 @@ void FM1Editor::Content::paint (juce::Graphics& g)
             g.setColour (Theme::orange);
             g.fillEllipse (260.0f, y + 6.0f, 8, 8);
             g.setColour (Theme::ink);
-            g.drawText ("BEATSTEP PRO" + dot + "FM-1 " + (a ? "A" : "B") + dot + "SEQ " + (a ? "1" : "2") + " PLAYS IT" + dot
-                            + row + " KNOBS (CONTROL MODE): KNOB1-4, SELECT, ALGORITHM, PRESETS, MASTER",
-                        276, y, W - 300, 20, juce::Justification::centredLeft, true);
+            if (p.getSide() == 2)
+                g.drawText ("BEATSTEP PRO" + dot + "FM-1 C" + dot + (p.beatstep->getPadSide() == 2 ? "THE DRUM SEQUENCER AND PADS PLAY IT, A KEY PER PAD (C4 TO D#5)" : "PADS ARE ON ANOTHER FM-1 (SIDE MENU)"),
+                            276, y, W - 300, 20, juce::Justification::centredLeft, true);
+            else
+                g.drawText ("BEATSTEP PRO" + dot + "FM-1 " + (a ? "A" : "B") + dot + "SEQ " + (a ? "1" : "2") + " PLAYS IT" + dot
+                                + row + " KNOBS (CONTROL MODE): KNOB1-4, SELECT, ALGORITHM, PRESETS, MASTER",
+                            276, y, W - 300, 20, juce::Justification::centredLeft, true);
         }
         else
         for (int i = 0; i < 4; ++i)

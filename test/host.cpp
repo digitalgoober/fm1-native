@@ -310,6 +310,8 @@ static int runTest (int argc, char** argv)
         std::vector<float> al (blk), ar (blk), bl (blk), br (blk), ol (blk), orr (blk);
         const float* a[2] = { al.data(), ar.data() }; const float* b[2] = { bl.data(), br.data() };
         float* o[2] = { ol.data(), orr.data() };
+        std::vector<float> zeros ((size_t) blk, 0.0f);
+        const float* silent[2] = { zeros.data(), zeros.data() };
         {
             // the master limiter holds a +12 dB signal under -0.3 dBFS, and does nothing when off
             for (int i = 0; i < blk; ++i) ol[(size_t) i] = orr[(size_t) i] = 4.0f * std::sin (0.05f * (float) i);
@@ -338,7 +340,7 @@ static int runTest (int argc, char** argv)
                     ol[(size_t) i] = orr[(size_t) i] = 0;
                 }
                 tape.maintain();
-                tape.process (a, b, o, 2, blk);
+                tape.process (a, b, silent, o, 2, blk);
                 for (int i = 0; i < blk; ++i) outEnergy += (double) ol[(size_t) i] * ol[(size_t) i];
             }
         };
@@ -390,13 +392,20 @@ static int runTest (int argc, char** argv)
         }
         dir.deleteRecursively();
 
-        // the DAC models and effects run clean and stay finite
+        // the DAC models and every effect, stacked in all sorts of ways, run clean and stay finite
         FxChain fx;
         fx.prepare (sr, blk);
         bool finite = true; double wet = 0;
-        for (int d = 0; d < FxChain::numDacs; ++d)
+        for (int d = 0; d < FxChain::numDacs * 3; ++d)
         {
-            fx.dac = d; fx.mod = d % FxChain::numMods; fx.delay = d % FxChain::numDelays; fx.verb = d % FxChain::numVerbs;
+            fx.dac = d % FxChain::numDacs;
+            for (int s = 0; s < FxChain::numSlots; ++s) fx.on[s] = ((d + s) % 3) != 0;
+            fx.on[FxChain::slotDelay] = true;
+            fx.type[FxChain::slotMfx] = d % FxChain::numMfx;
+            fx.type[FxChain::slotDelay] = d % FxChain::numDelayTypes;
+            fx.type[FxChain::slotVerb] = d % FxChain::numVerbTypes;
+            for (int s = 0; s < FxChain::numSlots; ++s)
+                for (int k = 0; k < 3; ++k) fx.ctrl[s][k] = (float) ((d * 7 + s * 3 + k * 5) % 11) / 10.0f;
             for (int k = 0; k < 40; ++k)
             {
                 for (int i = 0; i < blk; ++i) { ol[(size_t) i] = orr[(size_t) i] = k < 10 ? 0.5f * (float) std::sin (i * 0.05) : 0.0f; }
@@ -404,10 +413,17 @@ static int runTest (int argc, char** argv)
                 for (int i = 0; i < blk; ++i) { finite = finite && std::isfinite (ol[(size_t) i]) && std::abs (ol[(size_t) i]) < 4.0f; if (k > 20) wet += std::abs (orr[(size_t) i]); }
             }
         }
-        check (finite, "every DAC model and effect stays finite and in range");
+        check (finite, "every DAC model and stack of effects stays finite and in range");
         check (wet > 1.0, "delays and reverbs ring on after the input stops");
         FxChain fx2; fx2.fromString (fx.toString());
-        check (fx2.dac.load() == fx.dac.load() && fx2.verb.load() == fx.verb.load(), "FX settings save and load");
+        bool same = fx2.dac.load() == fx.dac.load();
+        for (int s = 0; s < FxChain::numSlots; ++s)
+            same = same && fx2.on[s].load() == fx.on[s].load() && fx2.type[s].load() == fx.type[s].load() && std::abs (fx2.ctrl[s][2].load() - fx.ctrl[s][2].load()) < 1e-4f;
+        check (same, "FX settings save and load");
+        FxChain old; old.fromString ("dac=2;mod=1;modRate=0.7;delay=2;delayDiv=3;verb=3;verbMix=0.4");
+        check (old.dac.load() == 2 && old.on[FxChain::slotMfx].load() && old.type[FxChain::slotMfx].load() == FxChain::mfxChorus
+               && old.on[FxChain::slotDelay].load() && old.type[FxChain::slotDelay].load() == FxChain::delayPingPong
+               && old.on[FxChain::slotVerb].load() && old.type[FxChain::slotVerb].load() == FxChain::verbPlate, "FX settings from before the stack carry over");
     }
     onUi ([&] { ed.reset(); p.reset(); });
     std::printf (fails ? "%d FAILED\n" : "all passed\n", fails);

@@ -2,90 +2,174 @@
 
 FxPanel::FxPanel (FxChain& f, const juce::String& t, std::function<void()> c) : fx (f), title (t), changed (std::move (c))
 {
-    combo (dac, FxChain::numDacs, FxChain::dacName, fx.dac);
-    combo (mod, FxChain::numMods, FxChain::modName, fx.mod);
-    combo (delay, FxChain::numDelays, FxChain::delayName, fx.delay);
-    combo (div, FxChain::numDivisions, FxChain::divisionName, fx.delayDiv);
-    combo (verb, FxChain::numVerbs, FxChain::verbName, fx.verb);
+    auto style = [] (juce::ComboBox& b)
+    {
+        b.setColour (juce::ComboBox::backgroundColourId, Theme::paper);
+        b.setColour (juce::ComboBox::textColourId, Theme::ink);
+        b.setColour (juce::ComboBox::outlineColourId, Theme::ink);
+        b.setColour (juce::ComboBox::arrowColourId, Theme::ink);
+    };
+    for (int i = 0; i < FxChain::numDacs; ++i) dac.addItem (FxChain::dacName (i), i + 1);
+    dac.setSelectedId (fx.dac.load() + 1, juce::dontSendNotification);
     dac.onChange = [this] { fx.dac = dac.getSelectedId() - 1; repaint(); if (changed) changed(); };
-    div.setTooltip ("delay time, synced to the tempo");
-    knob (rate, "RATE", fx.modRate, 0, 1, 0.35);
-    knob (depth, "DEPTH", fx.modDepth, 0, 1, 0.5);
-    knob (modMix, "MIX", fx.modMix, 0, 1, 0.5);
-    knob (feedback, "FEEDBK", fx.delayFeedback, 0, 0.95, 0.4);
-    knob (delayMix, "MIX", fx.delayMix, 0, 1, 0.3);
-    knob (size, "SIZE", fx.verbSize, 0, 1, 0.6);
-    knob (verbMix, "MIX", fx.verbMix, 0, 1, 0.25);
-    setSize (labelW + comboW + 3 * 64 + 40, 30 + 4 * rowH + 10);
+    style (dac);
+    addAndMakeVisible (dac);
+
+    style (type);
+    type.onChange = [this]
+    {
+        if (type.getSelectedId() <= 0) return;
+        const int t = type.getSelectedId() - 1;
+        if (t == fx.type[selected].load()) return;
+        fx.type[selected] = t;
+        if (selected == FxChain::slotMfx) fx.resetSlot (selected);   // a different effect: its own starting CTRLs
+        showKnobs();
+        repaint();
+        if (changed) changed();
+    };
+    addChildComponent (type);
+
+    for (int k = 0; k < 3; ++k)
+    {
+        auto& s = knob[k];
+        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+        s.setRange (0.0, 1.0, 0.0);
+        s.setLookAndFeel (&look);
+        s.onValueChange = [this, k] { fx.ctrl[selected][k] = (float) knob[k].getValue(); repaint(); if (changed) changed(); };
+        s.onDragStart = s.onDragEnd = [this] { repaint(); };
+        addAndMakeVisible (s);
+    }
+    setSize (stripW, stripH);
+    select (selected);
+    startTimerHz (8);
 }
 
 FxPanel::~FxPanel()
 {
-    for (auto* k : { &rate, &depth, &modMix, &feedback, &delayMix, &size, &verbMix }) k->s.setLookAndFeel (nullptr);
+    for (auto& k : knob) k.setLookAndFeel (nullptr);
 }
 
-void FxPanel::combo (juce::ComboBox& b, int count, const char* (*name) (int), std::atomic<int>& v)
+void FxPanel::select (int slot)
 {
-    for (int i = 0; i < count; ++i) b.addItem (name (i), i + 1);
-    b.setSelectedId (v.load() + 1, juce::dontSendNotification);
-    b.setColour (juce::ComboBox::backgroundColourId, Theme::paper);
-    b.setColour (juce::ComboBox::textColourId, Theme::ink);
-    b.setColour (juce::ComboBox::outlineColourId, Theme::ink);
-    b.setColour (juce::ComboBox::arrowColourId, Theme::ink);
-    b.onChange = [this, &b, &v] { v = b.getSelectedId() - 1; if (changed) changed(); };
-    addAndMakeVisible (b);
+    selected = juce::jlimit (0, FxChain::numSlots - 1, slot);
+    type.clear (juce::dontSendNotification);
+    const int nt = FxChain::numTypes (selected);
+    for (int i = 0; i < nt; ++i) type.addItem (FxChain::typeName (selected, i), i + 1);
+    if (nt > 0) type.setSelectedId (fx.type[selected].load() + 1, juce::dontSendNotification);
+    type.setVisible (nt > 0);
+    showKnobs();
+    repaint();
 }
 
-void FxPanel::knob (Knob& k, const char* label, std::atomic<float>& v, double lo, double hi, double def)
+void FxPanel::showKnobs()
 {
-    k.label = label;
-    k.s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    k.s.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
-    k.s.setRange (lo, hi, 0.0);
-    k.s.setValue (v.load(), juce::dontSendNotification);
-    k.s.setDoubleClickReturnValue (true, def);
-    k.s.setLookAndFeel (&look);
-    k.s.onValueChange = [this, &k, &v] { v = (float) k.s.getValue(); if (changed) changed(); };
-    addAndMakeVisible (k.s);
+    for (int k = 0; k < 3; ++k)
+    {
+        knob[k].setValue (fx.ctrl[selected][k].load(), juce::dontSendNotification);
+        knob[k].setDoubleClickReturnValue (true, FxChain::defaultCtrl (selected, fx.type[selected].load(), k));
+    }
+}
+
+void FxPanel::timerCallback()
+{
+    if (! dac.isPopupActive() && dac.getSelectedId() != fx.dac.load() + 1) { dac.setSelectedId (fx.dac.load() + 1, juce::dontSendNotification); repaint(); }
+    if (type.isVisible() && ! type.isPopupActive() && type.getSelectedId() != fx.type[selected].load() + 1)
+        type.setSelectedId (fx.type[selected].load() + 1, juce::dontSendNotification);
+    for (int k = 0; k < 3; ++k)
+        if (! knob[k].isMouseButtonDown() && std::abs (knob[k].getValue() - fx.ctrl[selected][k].load()) > 1e-4)
+            knob[k].setValue (fx.ctrl[selected][k].load(), juce::dontSendNotification);
+    repaint();   // the buttons' lamps, if they changed elsewhere
 }
 
 void FxPanel::resized()
 {
-    const int x0 = labelW, kx = labelW + comboW + 20;
-    auto row = [&] (int i) { return 30 + i * rowH; };
-    dac.setBounds (x0, row (0) + 8, comboW + 3 * 64, 26);
-    mod.setBounds (x0, row (1) + 20, comboW, 26);
-    delay.setBounds (x0, row (2) + 8, comboW, 26);
-    div.setBounds (x0, row (2) + 38, comboW, 24);
-    verb.setBounds (x0, row (3) + 20, comboW, 26);
-    auto place = [&] (Knob& k, int r, int col) { k.s.setBounds (kx + col * 64, row (r) + 4, 44, 44); };
-    place (rate, 1, 0); place (depth, 1, 1); place (modMix, 1, 2);
-    place (feedback, 2, 0); place (delayMix, 2, 1);
-    place (size, 3, 0); place (verbMix, 3, 1);
+    dac.setBounds (14, 32, 214, 26);
+    for (int k = 0; k < 3; ++k) knob[k].setBounds (858 + k * 72, 12, 46, 46);
+    type.setBounds (1078, 34, 150, 26);
+}
+
+void FxPanel::mouseUp (const juce::MouseEvent& e)
+{
+    for (int s = 0; s < FxChain::numSlots; ++s)
+        if (button (s).contains (e.getPosition()) && button (s).contains (e.getMouseDownPosition()))
+        {
+            // a click punches it in or out (and picks it for the CTRL knobs); a right-click or a long
+            // press only picks it
+            const bool pickOnly = e.mods.isPopupMenu() || (e.source.isTouch() && e.getLengthOfMousePress() > 450);
+            if (! pickOnly) fx.on[s] = ! fx.on[s].load();
+            select (s);
+            if (changed) changed();
+            return;
+        }
 }
 
 void FxPanel::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::paper);
     g.setColour (Theme::ink);
+    g.drawRect (getLocalBounds().toFloat(), 1.5f);
+
+    // the DAC
     g.setFont (Theme::mono (13.0f, true));
-    g.drawText (title, 12, 6, getWidth() - 24, 18, juce::Justification::left);
-    g.setFont (Theme::mono (11.0f));
-    const char* rows[] = { "DAC", "MOD", "DELAY", "REVERB" };
-    for (int i = 0; i < 4; ++i)
+    g.drawText (title, 14, 8, 150, 18, juce::Justification::left);
+    g.setFont (Theme::mono (10.0f));
+    g.setColour (Theme::ink.withAlpha (0.55f));
+    g.drawText ("DAC", 170, 8, 58, 18, juce::Justification::right);
+    g.drawFittedText (FxChain::dacInfo (fx.dac.load()), 14, 62, 220, 24, juce::Justification::topLeft, 2);
+    g.setColour (Theme::ink.withAlpha (0.15f));
+    g.fillRect (240, 10, 1, getHeight() - 20);
+    g.fillRect (838, 10, 1, getHeight() - 20);
+
+    // the effect buttons, in the order they run
+    for (int s = 0; s < FxChain::numSlots; ++s)
     {
-        const int y = 30 + i * rowH;
-        g.setColour (Theme::ink.withAlpha (0.15f));
-        g.fillRect (12, y, getWidth() - 24, 1);
+        auto r = button (s).toFloat();
+        const bool lit = fx.on[s].load(), sel = s == selected;
+        g.setColour (Theme::ink.withAlpha (0.25f));
+        g.fillRoundedRectangle (r.translated (0, 3), 6);
+        g.setColour (lit ? Theme::orange : juce::Colour (0xffe9e6df));
+        g.fillRoundedRectangle (lit ? r.translated (0, 1.5f) : r, 6);
+        if (lit) r = r.translated (0, 1.5f);
         g.setColour (Theme::ink);
-        g.drawText (rows[i], 12, y + 12, labelW - 12, 18, juce::Justification::left);
+        g.drawRoundedRectangle (r, 6, sel ? 3.0f : 1.2f);
+        // its lamp
+        g.setColour (lit ? juce::Colour (0xfffff2d8) : Theme::ink.withAlpha (0.25f));
+        g.fillEllipse (r.getX() + 8, r.getY() + 8, 7, 7);
+        g.setColour (lit ? juce::Colours::white : Theme::ink);
+        g.setFont (Theme::mono (12.0f, true));
+        g.drawText (FxChain::slotName (s), r.withTrimmedTop (14).withHeight (22).toNearestInt(), juce::Justification::centred);
+        if (FxChain::numTypes (s) > 0)
+        {
+            g.setFont (Theme::mono (9.0f));
+            g.drawFittedText (FxChain::typeName (s, fx.type[s].load()), r.withTrimmedTop (36).withHeight (18).toNearestInt(), juce::Justification::centred, 1);
+        }
+        if (sel)
+        {
+            juce::Path tri;
+            tri.addTriangle (r.getCentreX() - 5, r.getBottom() + 5, r.getCentreX() + 5, r.getBottom() + 5, r.getCentreX(), r.getBottom() + 1);
+            g.setColour (Theme::ink);
+            g.fillPath (tri);
+        }
     }
-    g.setColour (Theme::ink.withAlpha (0.6f));
-    g.drawText (FxChain::dacInfo (fx.dac.load()), labelW, 30 + 38, getWidth() - labelW - 12, 18, juce::Justification::left);
-    g.setColour (Theme::ink);
-    for (auto* k : { &rate, &depth, &modMix, &feedback, &delayMix, &size, &verbMix })
+
+    // CTRL 1-3: what they do for the picked effect, and the value while one turns
+    const int t = fx.type[selected].load();
+    for (int k = 0; k < 3; ++k)
     {
-        auto b = k->s.getBounds();
-        g.drawText (k->label, b.getX() - 10, b.getBottom(), b.getWidth() + 20, 14, juce::Justification::centred);
+        auto b = knob[k].getBounds();
+        g.setColour (Theme::ink);
+        g.setFont (Theme::mono (10.0f, true));
+        g.drawText (FxChain::ctrlName (selected, t, k), b.getX() - 14, b.getBottom() + 2, b.getWidth() + 28, 13, juce::Justification::centred);
+        g.setFont (Theme::mono (9.0f));
+        g.setColour (Theme::ink.withAlpha (knob[k].isMouseOverOrDragging() ? 1.0f : 0.5f));
+        g.drawText (FxChain::ctrlValue (selected, t, k, (float) knob[k].getValue()), b.getX() - 16, b.getBottom() + 15, b.getWidth() + 32, 12, juce::Justification::centred);
     }
+    g.setColour (Theme::ink.withAlpha (0.55f));
+    g.setFont (Theme::mono (10.0f));
+    g.drawText (juce::String ("CTRL: ") + FxChain::slotName (selected), 1078, 8, 150, 18, juce::Justification::left);
+    if (FxChain::numTypes (selected) > 0)
+        g.drawText ("TYPE", 1078, 62, 150, 14, juce::Justification::left);
+    else
+        g.drawFittedText ("CLICK A BUTTON TO PUNCH IT IN; RIGHT-CLICK TO EDIT ONLY", 1078, 36, 150, 40, juce::Justification::topLeft, 3);
 }
