@@ -22,6 +22,7 @@ struct FwApi
     void (*midi)(uint8_t, uint8_t, uint8_t) = nullptr;
     uint32_t (*lit)() = nullptr;
     const char* (*emuError)() = nullptr;    // the emulator engine only: why its firmware stopped ("" = it runs)
+    void (*savePutForeign)(const uint8_t*) = nullptr;   // the emulator engine only: a save from another build (keeps its settings only)
 };
 
 class FirmwareModule
@@ -35,6 +36,7 @@ public:
 
     FwApi api;
     juce::String id;
+    juce::String build;     // which build of the firmware this is (a hash of its file): saves from another build need care
     uint32_t rate = 44100;
 
 private:

@@ -1,3 +1,4 @@
+#include <map>
 // Headless check of FM-1 Native: loads the plugin's processor, plays notes into the installed test
 #include <thread>
 // firmware, checks that sound comes out, the screen changes and saves round-trip, and writes PNGs of
@@ -7,6 +8,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/FourTrack.h"
 #include "../Source/FxChain.h"
+#include "../Source/Generative.h"
 #include "../Source/PluginEditor.h"
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
@@ -40,6 +42,37 @@ static int runTest (int argc, char** argv)
     int fails = 0;
     auto check = [&] (bool ok, const char* what) { std::printf ("%s %s\n", ok ? "ok  " : "FAIL", what); fails += ok ? 0 : 1; };
 
+    // FM1_TRY=<id>: only boot that installed firmware and play it a little (for checking one from the Hub)
+    if (auto tryId = juce::SystemStats::getEnvironmentVariable ("FM1_TRY", {}); tryId.isNotEmpty())
+    {
+        const bool ok = p->loadFirmware (tryId);
+        std::printf ("load %s: %s  emulated %d  rate %u\n", tryId.toRawUTF8(), ok ? "ok" : p->getLoadError().toRawUTF8(), (int) p->isEmulated(), p->getFirmwareRate());
+        p->setRateAndBufferSizeDetails (48000.0, 512);
+        p->prepareToPlay (48000.0, 512);
+        juce::AudioBuffer<float> b (2, 512);
+        double e = 0; int screens = 0; uint32_t ser = 0xFFFFFFFF; uint16_t sc[240 * 240];
+        const int secs = juce::SystemStats::getEnvironmentVariable ("FM1_TRY_SECS", "10").getIntValue();
+        for (int k = 0; k < secs * 94; ++k)    // a chord held from 1 s to 6 s, then every button and knob in turn
+        {
+            juce::MidiBuffer m;
+            if (k > 600)
+            {
+                const int t = (k - 600) / 40;
+                p->setButtons ((k / 20) % 2 ? 1u << (t % 14) : 0u);
+                if (k % 7 == 0) p->turnEncoder (t % 7, (k / 300) % 2 ? 1 : -1);
+                p->setKeys ((k / 30) % 2 ? 1u << (t % 27) : 0u);
+                if (p->getLoadError().isNotEmpty()) { std::printf ("halted at %.1f s (button %d)\n", k / 94.0, t % 14); break; }
+            }
+            if (k == 94) for (int nn : { 60, 64, 67 }) m.addEvent (juce::MidiMessage::noteOn (1, nn, (juce::uint8) 100), 0);
+            if (k == 560) for (int nn : { 60, 64, 67 }) m.addEvent (juce::MidiMessage::noteOff (1, nn), 0);
+            p->processBlock (b, m);
+            e += b.getRMSLevel (0, 0, 512);
+            if (p->copyScreen (sc, ser)) ++screens;
+        }
+        std::printf ("energy %.3f  screens %d  error '%s'\n", e, screens, p->getLoadError().toRawUTF8());
+        onUi ([&] { p.reset(); });
+        return ok ? 0 : 1;
+    }
     check (p->loadFirmware ("testfw"), "loads the test firmware");
     std::printf ("     firmware rate %u\n", p->getFirmwareRate());
     p->setRateAndBufferSizeDetails (48000.0, 512);
@@ -424,6 +457,90 @@ static int runTest (int argc, char** argv)
         check (old.dac.load() == 2 && old.on[FxChain::slotMfx].load() && old.type[FxChain::slotMfx].load() == FxChain::mfxChorus
                && old.on[FxChain::slotDelay].load() && old.type[FxChain::slotDelay].load() == FxChain::delayPingPong
                && old.on[FxChain::slotVerb].load() && old.type[FxChain::slotVerb].load() == FxChain::verbPlate, "FX settings from before the stack carry over");
+    }
+    {
+        // GEN: the pure rules, then every kind playing for a while
+        int hits = 0; juce::String e38;
+        for (int i = 0; i < 8; ++i) { const bool h = Generative::euclid (3, 8, i); hits += h; e38 << (h ? "x" : "."); }
+        check (hits == 3 && e38 == "x..x..x.", "EUCLID spreads 3 hits over 8 steps evenly");
+        uint8_t blink[Generative::rows][Generative::cols] {};
+        blink[3][4] = blink[3][5] = blink[3][6] = 1;
+        check (Generative::lifeNext (blink, 2, 5) == 1 && Generative::lifeNext (blink, 4, 5) == 1 && Generative::lifeNext (blink, 3, 4) == 0
+               && Generative::lifeNext (blink, 3, 5) == 1, "LIFE follows Conway's rules (a blinker turns)");
+        Generative gen;
+        check (gen.degreeToNote (0, 3) == 60 && gen.degreeToNote (7, 3) == 72 && gen.degreeToNote (2, 3) == 64, "degrees of C major from C4");
+
+        const double sr = 48000; const int blk = 512;
+        const int chans[3] = { 1, 2, 3 };
+        Generative::Event ev[Generative::maxEvents];
+        for (int v = 0; v < Generative::numVoices; ++v) gen.voice[v].on = true;
+        gen.voice[3].target = Generative::toMidi; gen.voice[3].channel = 9;
+        int ons[4] {}, offs[4] {}; bool inScale = true, ordered = true, timed = true;
+        std::map<int, int> sounding;   // target*256+note -> count
+        double beat = 0; bool firstOn = false;
+        for (int b = 0; b < 4000; ++b)     // about 43 s at 120
+        {
+            const int ne = gen.process (beat, 120.0, true, b == 0, blk, sr, chans, ev);
+            for (int i = 0; i < ne; ++i)
+            {
+                const auto& e = ev[i];
+                timed = timed && e.pos >= 0 && e.pos < blk;
+                const bool on = (e.s & 0xF0) == 0x90;
+                const int key = e.target * 256 + e.a;
+                if (on) { ++ons[e.target]; ++sounding[key]; if (b == 0 && e.pos == 0) firstOn = true;
+                          if (e.target != Generative::toC) inScale = inScale && juce::Array<int> { 0, 2, 4, 5, 7, 9, 11 }.contains (e.a % 12); }
+                else { ++offs[e.target]; ordered = ordered && sounding[key] > 0; --sounding[key]; }
+                const int ch = (e.s & 0x0F) + 1;
+                timed = timed && (e.target == Generative::toMidi ? ch == 9 : ch == chans[e.target]);
+            }
+            beat += blk * 120.0 / 60.0 / sr;
+        }
+        const int ne = gen.process (beat, 120.0, false, false, blk, sr, chans, ev);
+        for (int i = 0; i < ne; ++i) { ++offs[ev[i].target]; --sounding[ev[i].target * 256 + ev[i].a]; }
+        bool balanced = true;
+        for (auto& kv : sounding) balanced = balanced && kv.second == 0;
+        std::printf ("     GEN notes: C %d, A %d, B %d, MIDI %d\n", ons[2], ons[0], ons[1], ons[3]);
+        check (ons[0] > 50 && ons[1] > 50 && ons[2] > 50 && ons[3] > 20, "every GEN voice plays by itself (EUCLID to C, SHIFT to A, ARP to B, LIFE to MIDI out)");
+        check (firstOn, "GEN starts on the first beat when the clock starts");
+        check (inScale, "the melodic voices stay in the key");
+        check (timed, "GEN's notes land inside their block, on the right channels");
+        check (ordered && balanced, "every GEN note ends, and stopping the clock ends them all");
+        check (gen.voice[3].generation.load() > 5, "LIFE evolves as it plays");
+
+        {
+            // a polyrhythm: a voice on an FM-1 running 3:4 plays 3 steps for every 4 of one at 1:1
+            Generative poly;
+            for (int v = 0; v < Generative::numVoices; ++v) poly.voice[v].on = false;
+            for (int v = 0; v < 2; ++v)
+            {
+                poly.setKind (v, Generative::kindArp);
+                for (int c = 0; c < Generative::cols; ++c) poly.voice[v].cell[0][c] = 8;   // every step plays
+                poly.voice[v].on = true; poly.voice[v].rate = 3;
+            }
+            poly.voice[0].target = Generative::toA; poly.voice[1].target = Generative::toB;
+            const double ratios[3] = { 1.0, 0.75, 1.0 };
+            int count[2] {};
+            double pb = 0;
+            const int blocks = (int) std::ceil (16.0 * sr * 60.0 / 120.0 / blk);   // 16 beats
+            for (int b = 0; b < blocks; ++b)
+            {
+                const int pn = poly.process (pb, 120.0, true, b == 0, blk, sr, chans, ev, ratios);
+                for (int i = 0; i < pn; ++i) if ((ev[i].s & 0xF0) == 0x90) ++count[ev[i].target];
+                pb += blk * 120.0 / 60.0 / sr;
+            }
+            std::printf ("     1:1 %d steps, 3:4 %d steps\n", count[0], count[1]);
+            check (std::abs (count[0] - 64) <= 1 && std::abs (count[1] - 48) <= 1, "a 3:4 polyrhythm plays 3 steps to the clock's 4");
+        }
+        Generative g2; g2.fromString (gen.toString());
+        bool same = g2.root.load() == gen.root.load();
+        for (int v = 0; v < Generative::numVoices; ++v)
+        {
+            same = same && g2.voice[v].kind.load() == gen.voice[v].kind.load() && g2.voice[v].target.load() == gen.voice[v].target.load()
+                   && g2.voice[v].on.load() == gen.voice[v].on.load() && std::abs (g2.voice[v].param[1].load() - gen.voice[v].param[1].load()) < 1e-4f;
+            for (int r = 0; r < Generative::rows; ++r)
+                for (int c = 0; c < Generative::cols; ++c) same = same && g2.voice[v].cell[r][c].load() == gen.voice[v].cell[r][c].load();
+        }
+        check (same, "GEN saves and loads, grids and all");
     }
     onUi ([&] { ed.reset(); p.reset(); });
     std::printf (fails ? "%d FAILED\n" : "all passed\n", fails);

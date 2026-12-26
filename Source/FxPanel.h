@@ -19,6 +19,10 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void select (int slot);
     int getSelected() const { return selected; }
+    // the app's clock button (a polyrhythm against the shared clock), when set
+    std::function<juce::String()> clockText;
+    std::function<void()> onClock;
+    static juce::Rectangle<int> clockButton() { return { 168, 5, 60, 22 }; }
 
 private:
     void timerCallback() override;    // shows changes made elsewhere

@@ -31,6 +31,7 @@ struct State {
     flash_sum: u64,
     writes: u32,
     pot: u16,
+    save_foreign: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -92,7 +93,7 @@ pub extern "C" fn fw_emu_load(pkg: *const u8, len: usize) -> i32 {
     *g = Some(State {
         pkg: bytes, error, save: None, m: None, halted: false, pending: Vec::with_capacity(8192),
         buttons: 0, keys: 0, key_free: [0; 64], key_last: [false; 64],
-        screen: vec![0; 240 * 240], flash_sum: 0, writes: 0, pot: u16::MAX,
+        screen: vec![0; 240 * 240], flash_sum: 0, writes: 0, pot: u16::MAX, save_foreign: false,
     });
     if checked.is_ok() { 0 } else { 1 }
 }
@@ -132,7 +133,17 @@ pub extern "C" fn fw_save_get(buf: *mut u8) {
 
 #[no_mangle]
 pub extern "C" fn fw_save_put(buf: *const u8) {
-    with(|s| s.save = (!buf.is_null()).then(|| unsafe { std::slice::from_raw_parts(buf, FLASH_SIZE) }.to_vec()), ());
+    with(|s| {
+        s.save = (!buf.is_null()).then(|| unsafe { std::slice::from_raw_parts(buf, FLASH_SIZE) }.to_vec());
+        s.save_foreign = false;
+    }, ());
+}
+
+/// a save made by another build of this firmware (it was updated since): only its settings are kept
+#[no_mangle]
+pub extern "C" fn fw_save_put_foreign(buf: *const u8) {
+    fw_save_put(buf);
+    with(|s| s.save_foreign = true, ());
 }
 
 #[no_mangle]
@@ -158,11 +169,16 @@ pub extern "C" fn fw_boot() {
             let st = fm1_soc::stock_from_package(&pkg, None)?;
             let opts = machine::Options { mhz: MHZ, jit: true, lcd_timed: false, sfc: false, ..Default::default() };
             let mut m = machine::Machine::from_stock(st, &opts);
-            // a save: the sectors of it that differ from the package's own flash
+            // a save: the sectors of it that differ from the package's own flash. A save from another
+            // build of the firmware (it was updated: its code, from sector 0, differs) keeps only what was
+            // written where this build's flash is blank, its settings, and never the old build's code
             if let Some(img) = save.as_ref().filter(|i| i.len() == FLASH_SIZE) {
                 let fresh = m.soc.flash.mem.clone();
+                let foreign = s.save_foreign;
+                let blank = |k: usize| fresh[k * SECTOR..(k + 1) * SECTOR].iter().all(|&b| b == 0xff);
                 let sectors: Vec<(u32, &[u8])> = (0..FLASH_SIZE / SECTOR)
                     .filter(|&k| img[k * SECTOR..(k + 1) * SECTOR] != fresh[k * SECTOR..(k + 1) * SECTOR])
+                    .filter(|&k| !foreign || blank(k))
                     .map(|k| ((k * SECTOR) as u32, &img[k * SECTOR..(k + 1) * SECTOR]))
                     .collect();
                 m.restore_sectors(&sectors)?;

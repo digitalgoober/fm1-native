@@ -77,8 +77,13 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
             if (ticks == 0 || now - lastTick.load() > 1000.0) { tickStart = now; ticks = 0; }
             if (++ticks > 24) { bpm.store (60000.0 / (now - tickStart) * (ticks - 1) / 24.0); tickStart = now; ticks = 1; }
             lastTick.store (now);
+            if (running.load()) clockTicks.fetch_add (1);
         }
-        else running.store (s != 0xFC);
+        else
+        {
+            if (s == 0xFA) clockTicks.store (0);
+            running.store (s != 0xFC);
+        }
         for (auto* p : procs) p->companionMidi (s, 0, 0);
         return;
     }

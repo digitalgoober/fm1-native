@@ -1,4 +1,5 @@
 #include "FirmwareModule.h"
+#include <juce_cryptography/juce_cryptography.h>
 #if JUCE_MAC
  #include <sys/xattr.h>
 #endif
@@ -43,6 +44,7 @@ std::unique_ptr<FirmwareModule> FirmwareModule::load (const juce::File& file, co
 
     std::unique_ptr<FirmwareModule> m (new FirmwareModule());
     m->id = id;
+    m->build = juce::MD5 (file).toHexString();
     // an FM-1 package runs on the emulator engine, which is a library of the same interface
     m->emulated = file.hasFileExtension (".fwsc");
     const auto library = m->emulated ? emulatorEngine() : file;
@@ -95,6 +97,7 @@ std::unique_ptr<FirmwareModule> FirmwareModule::load (const juce::File& file, co
         int (*emuLoad) (const uint8_t*, size_t) = nullptr;
         get (emuLoad, "fw_emu_load");
         get (m->api.emuError, "fw_emu_error");
+        get (m->api.savePutForeign, "fw_save_put_foreign");
         juce::MemoryBlock pkg;
         if (emuLoad == nullptr || ! file.loadFileAsData (pkg) || emuLoad (static_cast<const uint8_t*> (pkg.getData()), pkg.getSize()) != 0)
         {

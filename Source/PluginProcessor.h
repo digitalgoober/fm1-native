@@ -103,7 +103,7 @@ private:
 
     juce::SpinLock moduleLock;
     std::unique_ptr<FirmwareModule> module;     // used by the audio thread under moduleLock
-    juce::String firmwareId, loadError;
+    juce::String firmwareId, loadError, firmwareBuild;
     mutable juce::CriticalSection idLock;
     std::atomic<uint32_t> fwRate { 44100 };
 

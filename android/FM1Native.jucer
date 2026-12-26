@@ -23,6 +23,10 @@
       <FILE id="b3e910" name="FxChain.h" compile="0" resource="0" file="../Source/FxChain.h"/>
       <FILE id="82e7ba" name="FxPanel.cpp" compile="1" resource="0" file="../Source/FxPanel.cpp"/>
       <FILE id="208c7a" name="FxPanel.h" compile="0" resource="0" file="../Source/FxPanel.h"/>
+      <FILE id="9e41c2" name="Generative.cpp" compile="1" resource="0" file="../Source/Generative.cpp"/>
+      <FILE id="9e41c3" name="Generative.h" compile="0" resource="0" file="../Source/Generative.h"/>
+      <FILE id="9e41c4" name="GenPanel.cpp" compile="1" resource="0" file="../Source/GenPanel.cpp"/>
+      <FILE id="9e41c5" name="GenPanel.h" compile="0" resource="0" file="../Source/GenPanel.h"/>
       <FILE id="17d1b7" name="HubComponent.cpp" compile="1" resource="0" file="../Source/HubComponent.cpp"/>
       <FILE id="7eae30" name="HubComponent.h" compile="0" resource="0" file="../Source/HubComponent.h"/>
       <FILE id="b3c41a" name="KnobLook.h" compile="0" resource="0" file="../Source/KnobLook.h"/>

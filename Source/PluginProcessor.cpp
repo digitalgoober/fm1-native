@@ -458,14 +458,31 @@ bool FM1Processor::loadFirmware (const juce::String& id, const juce::MemoryBlock
     // its saves: from the Live set when there are some, else this computer's copy
     juce::MemoryBlock img;
     const auto size = (size_t) m->api.saveSize();
+    bool foreign = false;    // saves made by another build of it: it was updated since
     if (size > 0)
     {
         if (save != nullptr && save->getSize() == size)
             img = *save;
         else if (auto f = saveFile (id, m->emulated); f.getSize() == (juce::int64) size)
+        {
             f.loadFileAsData (img);
+            // which build made them (saves from before this was kept count as another build's on the
+            // emulator, whose saves hold the firmware's code too)
+            const auto made = f.getSiblingFile (f.getFileName() + ".build").loadFileAsString().trim();
+            foreign = m->emulated ? made != m->build : made.isNotEmpty() && made != m->build;
+            if (foreign) f.copyFileTo (f.getSiblingFile (f.getFileName() + ".before-update"));
+        }
     }
-    m->api.savePut (size > 0 && img.getSize() == size ? static_cast<const uint8_t*> (img.getData()) : nullptr);
+    const bool haveSave = size > 0 && img.getSize() == size;
+    if (haveSave && foreign && m->api.savePutForeign != nullptr)
+        m->api.savePutForeign (static_cast<const uint8_t*> (img.getData()));    // keeps its settings, not the old build's code
+    else if (haveSave && ! foreign)
+        m->api.savePut (static_cast<const uint8_t*> (img.getData()));
+    else
+    {
+        m->api.savePut (nullptr);    // another build's layout: start fresh (the old saves stay beside, .before-update)
+        img.reset();
+    }
     m->api.master ((uint32_t) juce::roundToInt (masterParam->load() * 1023.0f));
     m->api.boot();
     if (m->emulated && m->api.emuError != nullptr && m->api.emuError()[0] != 0)
@@ -505,6 +522,7 @@ bool FM1Processor::loadFirmware (const juce::String& id, const juce::MemoryBlock
     {
         const juce::ScopedLock sl (idLock);
         firmwareId = id;
+        firmwareBuild = module->build;
     }
     loadError = {};
     Paths::root().getChildFile ("last-firmware").replaceWithText (id);
@@ -520,8 +538,17 @@ void FM1Processor::timerCallback()
         copy = saveImage;
     }
     auto id = getFirmwareId();
+    juce::String build;
+    {
+        const juce::ScopedLock sl (idLock);
+        build = firmwareBuild;
+    }
     if (id.isNotEmpty() && copy.getSize() > 0)
-        saveFile (id, emulatedNow.load()).replaceWithData (copy.getData(), copy.getSize());
+    {
+        auto f = saveFile (id, emulatedNow.load());
+        f.replaceWithData (copy.getData(), copy.getSize());
+        f.getSiblingFile (f.getFileName() + ".build").replaceWithText (build);
+    }
 }
 
 juce::File FM1Processor::saveFile (const juce::String& id, bool emulated) const

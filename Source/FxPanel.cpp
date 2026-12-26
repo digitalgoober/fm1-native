@@ -91,6 +91,7 @@ void FxPanel::resized()
 
 void FxPanel::mouseUp (const juce::MouseEvent& e)
 {
+    if (onClock && clockButton().contains (e.getPosition())) { onClock(); return; }
     for (int s = 0; s < FxChain::numSlots; ++s)
         if (button (s).contains (e.getPosition()) && button (s).contains (e.getMouseDownPosition()))
         {
@@ -114,8 +115,27 @@ void FxPanel::paint (juce::Graphics& g)
     g.setFont (Theme::mono (13.0f, true));
     g.drawText (title, 14, 8, 150, 18, juce::Justification::left);
     g.setFont (Theme::mono (10.0f));
+    if (clockText)
+    {
+        // its clock: lit when it runs against the shared clock
+        const auto t = clockText();
+        const bool poly = t != "1:1";
+        auto b = clockButton().toFloat();
+        g.setColour (poly ? Theme::orange : juce::Colour (0xffe9e6df));
+        g.fillRoundedRectangle (b, 4);
+        g.setColour (Theme::ink);
+        g.drawRoundedRectangle (b, 4, 1.2f);
+        g.setColour (poly ? juce::Colours::white : Theme::ink);
+        g.setFont (Theme::mono (11.0f, true));
+        g.drawText ("CLK " + t, b.toNearestInt(), juce::Justification::centred);
+        g.setFont (Theme::mono (10.0f));
+    }
+    else
+    {
+        g.setColour (Theme::ink.withAlpha (0.55f));
+        g.drawText ("DAC", 170, 8, 58, 18, juce::Justification::right);
+    }
     g.setColour (Theme::ink.withAlpha (0.55f));
-    g.drawText ("DAC", 170, 8, 58, 18, juce::Justification::right);
     g.drawFittedText (FxChain::dacInfo (fx.dac.load()), 14, 62, 220, 24, juce::Justification::topLeft, 2);
     g.setColour (Theme::ink.withAlpha (0.15f));
     g.fillRect (240, 10, 1, getHeight() - 20);

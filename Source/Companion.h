@@ -42,6 +42,7 @@ public:
     // its clock: the tempo it sends (0: no clock lately) and whether its transport runs
     double getBpm() const;
     bool isRunning() const { return running.load(); }
+    long long getClockTicks() const { return clockTicks.load(); }   // 24 a beat since its last PLAY
     // the pads are a little keyboard on the FM-1's own keys (every firmware plays those): the bottom
     // row C D E F G A B C from C4, the top row the sharps above them (-1: no key, between E-F and B-C)
     static constexpr int padKeys[16] = { 7, 9, 11, 12, 14, 16, 18, 19,  8, 10, -1, 13, 15, 17, -1, 20 };
@@ -72,6 +73,7 @@ private:
     std::atomic<uint32_t> lastMessage { 0 };
     std::atomic<double> bpm { 0.0 }, lastTick { 0.0 };
     std::atomic<bool> running { false };
+    std::atomic<long long> clockTicks { 0 };
     std::atomic<int> padSide { 0 };   // which FM-1 the pads play
     double tickStart = 0.0;
     int ticks = 0;
