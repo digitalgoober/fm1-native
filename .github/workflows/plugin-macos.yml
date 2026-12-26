@@ -1,10 +1,8 @@
 # Builds the FM-1 Native plugin for Apple Silicon Macs (VST3, AU and a standalone app) and publishes
 # it as the "plugin-macos" release.
 name: plugin-macos
+# started by hand (Actions > Run workflow, or gh api .../dispatches) so routine commits don't use the minutes
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}

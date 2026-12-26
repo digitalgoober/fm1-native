@@ -2,10 +2,8 @@
 # multi-FX, and the 4-track) and publishes the APK as the "app-android" release.
 # The Android Studio project in android/Builds is made by the Projucer from android/FM1Native.jucer.
 name: app-android
+# started by hand (Actions > Run workflow, or gh api .../dispatches) so routine commits don't use the minutes
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}

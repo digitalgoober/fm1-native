@@ -1,10 +1,8 @@
 # Builds FM-1 Native for 64-bit Windows (VST3 and the standalone app with the 4-track) and publishes
 # it as the "plugin-windows" release.
 name: plugin-windows
+# started by hand (Actions > Run workflow, or gh api .../dispatches) so routine commits don't use the minutes
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["porter-src/**", "**.md", ".github/workflows/ports-*.yml", "emu/target/**"]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}

@@ -7,3 +7,4 @@ emu/android-libs/
 android/Builds/Android/local.properties
 android/Builds/Android/app/build/
 android/Builds/Android/.gradle/
+dist/
