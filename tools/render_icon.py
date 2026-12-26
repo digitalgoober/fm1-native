@@ -1,5 +1,5 @@
 # Renders the FM-1 Native app icon (Source/Resources/icon.png, 1024 px): an orange FM-1-style panel with
-# its screen showing an FM waveform, two black knobs, and the 4-track's four faders along the bottom.
+# its screen showing an FM waveform, two black knobs, and a row of the FM-1's keys along the bottom.
 import math
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -21,9 +21,9 @@ for y in range(S):
     bd.line([(0, y), (S, y)], fill=c)
 img.paste(body, (0, 0), mask)
 
-# the console strip along the bottom: warm grey, a groove above it
-d.rectangle(R(0, 690, 1024, 1024), fill=(156, 152, 143, 255))
-d.rectangle(R(0, 690, 1024, 700), fill=(120, 116, 108, 255))
+# the keybed along the bottom: a slightly darker orange tray (the keys are drawn last, over it)
+d.rectangle(R(0, 690, 1024, 1024), fill=(214, 92, 34, 255))
+d.rectangle(R(0, 690, 1024, 702), fill=(176, 70, 24, 255))
 strip = Image.new("L", (S, S), 0)
 ImageDraw.Draw(strip).rounded_rectangle(R(0, 0, 1024, 1024), radius=224 * u, fill=255)
 cut = Image.new("RGBA", (S, S), (0, 0, 0, 0))
@@ -73,20 +73,31 @@ def knob(cx, cy, r, ang):
 knob(790, 232, 118, -130)
 knob(790, 500, 118, -40)
 
-# four faders: black slots, ribbed caps with a peach line, at different levels
-for i, lvl in enumerate([0.35, 0.7, 0.5, 0.82]):
-    x = 152 + i * 240
-    d.rounded_rectangle(R(x - 14, 742, x + 14, 990), radius=14 * u, fill=(14, 14, 14, 255))
-    cy = 970 - lvl * 200
-    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle(R(x - 56, cy - 34 + 10, x + 56, cy + 34 + 10), radius=10 * u, fill=(0, 0, 0, 120))
-    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(8 * u)))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle(R(x - 56, cy - 34, x + 56, cy + 34), radius=10 * u, fill=(28, 28, 28, 255))
-    for k in range(-3, 4):
-        if k == 0: continue
-        d.line([((x - 48) * u, (cy + k * 9) * u), ((x + 48) * u, (cy + k * 9) * u)], fill=(52, 52, 52, 255), width=int(3 * u))
-    d.line([((x - 52) * u, cy * u), ((x + 52) * u, cy * u)], fill=(242, 165, 140, 255), width=int(7 * u))
+# the FM-1's keys: tall rounded keys with a slit down the middle, the slit glowing on the held ones;
+# they run off the bottom edge like the keybed does
+keys = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+kd = ImageDraw.Draw(keys)
+kw, gap = 168, 30
+x0 = (1024 - (5 * kw + 4 * gap)) / 2
+for i in range(5):
+    x = x0 + i * (kw + gap)
+    lit = i in (1, 3)
+    kd.rounded_rectangle(R(x, 744, x + kw, 1120), radius=70 * u, fill=(120, 44, 12, 150))           # shadow
+    top = (250, 120, 64) if lit else (240, 104, 46)
+    side = (226, 88, 30)
+    kd.rounded_rectangle(R(x, 730, x + kw, 1100), radius=70 * u, fill=side + (255,))
+    kd.rounded_rectangle(R(x + 14, 736, x + kw - 14, 1090), radius=60 * u, fill=top + (255,))
+    sx = x + kw / 2
+    if lit:
+        glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        ImageDraw.Draw(glow).rounded_rectangle(R(sx - 22, 772, sx + 22, 946), radius=22 * u, fill=(255, 236, 200, 200))
+        keys.alpha_composite(glow.filter(ImageFilter.GaussianBlur(16 * u)))
+        kd = ImageDraw.Draw(keys)
+        kd.rounded_rectangle(R(sx - 9, 786, sx + 9, 932), radius=9 * u, fill=(255, 246, 228, 255))
+    else:
+        kd.rounded_rectangle(R(sx - 9, 786, sx + 9, 932), radius=9 * u, fill=(150, 56, 16, 255))
+keys = keys.filter(ImageFilter.GaussianBlur(0.6 * u))
+img.alpha_composite(Image.composite(keys, Image.new("RGBA", (S, S), (0, 0, 0, 0)), strip))
 
 # macOS's icon grid: the tile is 824 px inside a 1024 canvas, with a soft shadow under it
 tile = img.resize((824, 824), Image.LANCZOS)
