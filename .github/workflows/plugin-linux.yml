@@ -43,6 +43,7 @@ jobs:
           mkdir -p "$D/FM-1 Native App"
           cp "$A/Standalone/FM-1 Native" "$D/FM-1 Native App/"
           cp emu/target/release/libfm1emu.so "$D/FM-1 Native App/"
+          cp Source/Resources/icon-square.png "$D/FM-1 Native App/fm1-native.png"
           strip "$D/FM-1 Native App/FM-1 Native" "$D/FM-1 Native.vst3/Contents/x86_64-linux/"*.so || true
           cp INSTALL-LINUX.md "$D/INSTALL.md"
           cp install-linux.sh "$D/"

@@ -40,13 +40,14 @@
       <FILE id="333718" name="Theme.h" compile="0" resource="0" file="../Source/Theme.h"/>
     </GROUP>
     <GROUP id="resg" name="Resources">
+      <FILE id="icnsqr" name="icon-square.png" compile="0" resource="0" file="../Source/Resources/icon-square.png"/>
       <FILE id="f4cbc2" name="cassette.png" compile="0" resource="1" file="../Source/Resources/cassette.png"/>
       <FILE id="61ffb8" name="NothingYouCouldDo.ttf" compile="0" resource="1" file="../Source/Resources/NothingYouCouldDo.ttf"/>
     </GROUP>
   </MAINGROUP>
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_USE_ANDROID_OBOE="1"/>
   <EXPORTFORMATS>
-    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="35"
+    <ANDROIDSTUDIO targetFolder="Builds/Android" bigIcon="icnsqr" androidMinimumSDK="26" androidTargetSDK="35"
                    androidInternetNeeded="1" androidScreenOrientation="landscape"
                    androidExtraAssetsFolder="" androidEnableVirtualMidi="0"
                    androidBluetoothScanNeeded="1" androidBluetoothConnectNeeded="1"

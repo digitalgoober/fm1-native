@@ -19,6 +19,7 @@ set(FM1_PORTS_REPO "digitalgoober/fm1-native-builds" CACHE STRING "owner/repo wh
 juce_add_plugin(FM1Native
     PRODUCT_NAME "FM-1 Native"
     COMPANY_NAME "ayvat"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Source/Resources/icon.png"
     BUNDLE_ID "com.ayvat.fm1native"
     PLUGIN_MANUFACTURER_CODE Ayvt
     PLUGIN_CODE Fm1N
