@@ -4,6 +4,10 @@ name: plugin-macos
 # started by hand (Actions > Run workflow, or gh api .../dispatches) so routine commits don't use the minutes
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner (it builds for Apple Silicon either way; an Intel one helps when arm64 runners are busy)"
+        default: macos-latest
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: true
@@ -11,7 +15,7 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
