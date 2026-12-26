@@ -52,22 +52,50 @@ bool Controller::open (const juce::String& id, const juce::String& nm)
     buttons = 0;
     keys = 0;
 
-    if (link)
+    // its output: the one with the same name, at the same place among same-named ones
+    auto findOutput = [&]
     {
-        // its output: the same name, the same position among same-named outputs
-        // its output: the one with the same name, at the same place among same-named ones
         int ordinal = 0;
         for (auto& d : ins) { if (d.identifier == found.identifier) break; if (d.name == found.name) ++ordinal; }
         int seen = 0;
         for (auto& o : juce::MidiOutput::getAvailableDevices())
             if (o.name == found.name && seen++ == ordinal)
-                output = juce::MidiOutput::openDevice (o.identifier);
-        if (output != nullptr)
+                return juce::MidiOutput::openDevice (o.identifier);
+        return std::unique_ptr<juce::MidiOutput>();
+    };
+
+    if (! link)
+    {
+        // macOS keeps the USB name a unit had before (say AMB-1, its previous firmware), so a unit now running
+        // VIBE FM Link can carry an old name: ask it. Link answers a screen update with 7D 56 4C 03.
+        if (auto probe = findOutput())
         {
-            std::fill (shown.begin(), shown.end(), (uint16_t) 0xFFFF);   // unknown: send it all
-            serial = 0xFFFFFFFFu;
-            startThread();
+            input->start();
+            acked.reset();
+            const uint8_t ping[] = { 0xF0, 0x7D, 0x56, 0x4C, 0x02, 0, 0, 0, 0x40, 0, 0, 0, 0xF7 };   // one black pixel, top left
+            probe->sendMessageNow (juce::MidiMessage (ping, (int) sizeof (ping)));
+            if (acked.wait (400))
+            {
+                link = true;
+                output = std::move (probe);
+            }
+            input->stop();
         }
+    }
+    else
+    {
+        output = findOutput();
+    }
+
+    if (link && output != nullptr)
+    {
+        std::fill (shown.begin(), shown.end(), (uint16_t) 0xFFFF);   // unknown: send it all
+        serial = 0xFFFFFFFFu;
+        startThread();
+    }
+    else
+    {
+        output.reset();
     }
     input->start();
     return true;
