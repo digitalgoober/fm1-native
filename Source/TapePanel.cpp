@@ -850,7 +850,7 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
     else if (bpmArea().contains (p)) {}
     else if (casRect().withHeight (casRect().getHeight() * 0.56f).contains (p.toFloat()) && ! popup) editTitle();
     else if (held == 0 && key (0).contains (p)) tape.rewind();
-    else if (held == 1 && key (1).contains (p)) { if (! tape.isPlaying()) tape.rewind(); tape.stop(); }
+    else if (held == 1 && key (1).contains (p)) { if (! tape.isPlaying()) tape.rewind(); tape.stopWithWindDown(); }
     else if (held == 2 && key (2).contains (p)) tape.play();
     else if (held == 4 && flipArea().contains (p))
     {

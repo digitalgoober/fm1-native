@@ -145,7 +145,8 @@ void FourTrack::process (const float* const* a, const float* const* b, const flo
             else if (numOut == 1) out[0][i] += 0.5f * (l * gl + r * gr);
         }
     }
-    if (! playing.load()) { lastClickBeat = -1; return; }
+    const bool wind = winding.load() && ! playing.load();
+    if (! playing.load() && ! wind) { lastClickBeat = -1; wasMoving = false; return; }
     const double fpb = framesPerBeat();
     if (auto left = countInLeft.load(); left > 0)
     {
@@ -155,18 +156,27 @@ void FourTrack::process (const float* const* a, const float* const* b, const flo
         for (int i = 0; i < m; ++i) clickAt ((double) (total - left + i), fpb, out, numOut, i);
         countInLeft.store (left - m);
         if (left - m == 0) lastClickBeat = -1;
+        wasMoving = false;
         return;
     }
     // the tape: moved by the panel (rewind, a load) since the last block, and its speed
     if (position.load() != publishedPos) { tapePos = (double) position.load(); lastClickBeat = -1; }
-    speedNow += (speedRatio (speed.load()) - speedNow) * 0.25;
-    if (std::abs (speedNow - 1.0) < 2.0e-3 && speedRatio (speed.load()) == 1.0) { speedNow = 1.0; tapePos = std::round (tapePos); }
+    // the motor: from rest it spins up, on STOP it winds down, and the SPEED knob glides
+    const double sr = sampleRateOrDefault();
+    const double target = wind ? 0.0 : speedRatio (speed.load());
+    if (freshStart.exchange (false)) wasMoving = false;
+    if (! wasMoving) speedNow = motor.load() ? 0.0 : target;
+    wasMoving = true;
+    const double tau = wind ? 0.12 : 0.06;     // about 0.4 s to a stop, 0.15 s up to speed
+    speedNow += (target - speedNow) * (1.0 - std::exp (-n / (tau * sr)));
+    if (! wind && std::abs (speedNow - target) < 2.0e-3) { speedNow = target; if (target == 1.0) tapePos = std::round (tapePos); }
+    if (wind && speedNow < 0.03) { winding.store (false); wasMoving = false; }
     const double r = speedNow;
-    if (clickOn.load())
+    if (clickOn.load() && ! wind)
         for (int i = 0; i < n; ++i) clickAt (tapePos + i * r, fpb, out, numOut, i);
     const bool mixing = n <= (int) mixL.size();
     if (mixing) { std::fill (mixL.begin(), mixL.begin() + n, 0.0f); std::fill (mixR.begin(), mixR.begin() + n, 0.0f); }
-    const bool rec = recording.load();
+    const bool rec = recording.load() && ! wind;
     const double pos = tapePos;
     for (int ti = 0; ti < numTracks; ++ti)
     {
@@ -196,9 +206,12 @@ void FourTrack::process (const float* const* a, const float* const* b, const flo
                 if (mode == mono && ti != inputTrack) in[0] = in[1] = 0.5f * (in[0] + in[1]);
                 else if (mode == leftOnly) in[1] = in[0];
                 else if (mode == rightOnly) in[0] = in[1];
-                recL[(size_t) i] = in[0];
-                recR[(size_t) i] = in[1];
+                // a hot input saturates the tape as it goes on
+                recL[(size_t) i] = tapeSat (in[0]);
+                recR[(size_t) i] = tapeSat (in[1]);
             }
+            // slower tape holds fewer highs
+            recDull[(size_t) ti].process (recL.data(), recR.data(), n, speedCutoff (r) * 0.8, sr);
             // onto the tape frames that pass the head in this block: n of them at normal speed, more
             // when it runs fast, fewer when slow
             const juce::int64 lat = ti == inputTrack ? (juce::int64) std::round (inputLatency.load() * r) : 0;
@@ -253,6 +266,8 @@ void FourTrack::process (const float* const* a, const float* const* b, const flo
     }
     if (mixing)
     {
+        // the heads read less top from slow tape
+        playDull.process (mixL.data(), mixR.data(), n, speedCutoff (r), sr);
         // the tape's playback through its transport: wow, flutter, hiss
         character.process (mixL.data(), mixR.data(), n, wow.load(), flutter.load(), hiss.load(), pitch.load(), saturation.load());
         for (int i = 0; i < n; ++i)
@@ -266,15 +281,25 @@ void FourTrack::process (const float* const* a, const float* const* b, const flo
     position.store (publishedPos);
 }
 
-void FourTrack::play()   { recording.store (false); playing.store (true); }
+void FourTrack::play()   { if (! busy()) freshStart.store (true); recording.store (false); winding.store (false); playing.store (true); }
 void FourTrack::record()
 {
     if (getLongest() == 0) full.store (false);
     if (clickOn.load() && countIn.load() && ! playing.load()) countInLeft.store ((juce::int64) std::round (framesPerBeat() * 4));
+    if (! busy()) freshStart.store (true);
     recording.store (true);
+    winding.store (false);
     playing.store (true);
 }
-void FourTrack::stop()   { playing.store (false); recording.store (false); countInLeft.store (0); }
+void FourTrack::stop()   { playing.store (false); recording.store (false); countInLeft.store (0); winding.store (false); }
+void FourTrack::stopWithWindDown()
+{
+    const bool rolling = playing.load() && countInLeft.load() == 0;
+    recording.store (false);
+    countInLeft.store (0);
+    if (rolling && motor.load()) winding.store (true);
+    playing.store (false);
+}
 void FourTrack::rewind() { position.store (0); }
 
 void FourTrack::masterOverview (juce::int64 from, juce::int64 to, int cols, std::vector<float>& out) const
@@ -301,7 +326,7 @@ void FourTrack::masterOverview (juce::int64 from, juce::int64 to, int cols, std:
 
 bool FourTrack::clearTrack (int ti)
 {
-    if (playing.load()) return false;
+    if (busy()) return false;
     auto& t = tracks[(size_t) ti];
     // its chunks go back to the pool where there's room (the rest stay allocated until the end)
     for (int c = 0; c < t.used.load(); ++c)
@@ -395,7 +420,7 @@ int16_t* FourTrack::newChunk()
 
 void FourTrack::newTape()
 {
-    if (playing.load()) return;
+    if (busy()) return;
     for (int t = 0; t < numTracks; ++t) clearTrack (t);
     for (auto& u : undoData) { u.clear(); u.shrink_to_fit(); }
     side.store (0);
@@ -408,7 +433,7 @@ bool FourTrack::saveTape (const juce::File& file, const juce::String& metaXml, j
 {
     // the tape is its folder: the .fm1tape file (the mixer, as XML) and "Track N.wav" for each
     // recorded track, so the four tracks are there as stems for any other program
-    if (playing.load()) { error = "Stop the tape first."; return false; }
+    if (busy()) { error = "Stop the tape first."; return false; }
     auto dir = file.getParentDirectory();
     if (! dir.createDirectory()) { error = "Could not make " + dir.getFullPathName(); return false; }
     // every tape has both, even before there's anything in them
@@ -447,7 +472,7 @@ bool FourTrack::saveTape (const juce::File& file, const juce::String& metaXml, j
 
 bool FourTrack::loadTape (const juce::File& file, juce::String& metaXml, juce::String& error)
 {
-    if (playing.load()) { error = "Stop the tape first."; return false; }
+    if (busy()) { error = "Stop the tape first."; return false; }
     if (! file.existsAsFile()) { error = file.getFileName() + " isn't there."; return false; }
     newTape();
     metaXml = file.loadFileAsString();
@@ -501,7 +526,7 @@ bool FourTrack::loadTape (const juce::File& file, juce::String& metaXml, juce::S
 
 bool FourTrack::bounceDown (int target, int sourceMask, bool eraseSources, juce::String& error)
 {
-    if (playing.load()) { error = "Stop the tape first."; return false; }
+    if (busy()) { error = "Stop the tape first."; return false; }
     sourceMask &= ~(1 << target);
     juce::int64 len = 0;
     for (int ti = 0; ti < numTracks; ++ti)
@@ -534,6 +559,7 @@ bool FourTrack::bounceDown (int target, int sourceMask, bool eraseSources, juce:
             mix[(size_t) (at + i) * 2 + 1] = (int16_t) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, b) * 32767.0f);
         }
     }
+    generationLoss (mix);
     writeTrack (target, mix);
     if (eraseSources)
         for (int ti = 0; ti < numTracks; ++ti)
@@ -578,7 +604,7 @@ std::vector<int16_t> FourTrack::readTrack (int ti) const
 
 bool FourTrack::printDown (juce::String& error)
 {
-    if (playing.load()) { error = "Stop the tape first."; return false; }
+    if (busy()) { error = "Stop the tape first."; return false; }
     const auto tapeLen = getLongest();
     bool any = false;
     for (auto& t : tracks) any = any || (audible (t) && t.length.load() > 0);
@@ -589,6 +615,7 @@ bool FourTrack::printDown (juce::String& error)
     for (int ti = 0; ti < numTracks; ++ti) fresh[(size_t) ti].set (tracks[(size_t) ti], rate.load());
     Character ch;
     ch.prepare (sampleRateOrDefault());
+    Dull printDull;
     std::vector<int16_t> mix ((size_t) len * 2);
     std::vector<float> l (8192), r (8192), tl (8192), tr (8192);
     for (juce::int64 at = 0; at < len; at += 8192)
@@ -602,6 +629,7 @@ bool FourTrack::printDown (juce::String& error)
                 renderTrack (tracks[(size_t) ti], fresh[(size_t) ti], (double) at * step, step, n, tl.data(), tr.data());
                 for (int i = 0; i < n; ++i) { l[(size_t) i] += tl[(size_t) i]; r[(size_t) i] += tr[(size_t) i]; }
             }
+        printDull.process (l.data(), r.data(), n, speedCutoff (step), sampleRateOrDefault());
         ch.process (l.data(), r.data(), n, wow.load(), flutter.load(), hiss.load(), pitch.load(), saturation.load());
         for (int i = 0; i < n; ++i)
         {
@@ -609,6 +637,7 @@ bool FourTrack::printDown (juce::String& error)
             mix[(size_t) (at + i) * 2 + 1] = (int16_t) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, r[(size_t) i]) * 32767.0f);
         }
     }
+    generationLoss (mix);
     for (int ti = 0; ti < numTracks; ++ti) undoData[(size_t) ti] = readTrack (ti);
     for (int ti = 0; ti < numTracks; ++ti) if (ti != 3) clearTrack (ti);
     writeTrack (3, mix);
@@ -618,9 +647,27 @@ bool FourTrack::printDown (juce::String& error)
     return true;
 }
 
+void FourTrack::generationLoss (std::vector<int16_t>& frames)
+{
+    // about 13 kHz of top left, and hiss near -72 dBFS: one generation of a cassette bounce
+    const double sr = sampleRateOrDefault();
+    const float a = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 13000.0 / sr));
+    float z[2] {};
+    juce::Random rng (0x7a9e);
+    const auto n = frames.size() / 2;
+    for (size_t f = 0; f < n; ++f)
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float x = frames[f * 2 + (size_t) ch] / 32767.0f;
+            z[ch] += a * (x - z[ch]);
+            const float h = (rng.nextFloat() - 0.5f) * 0.0009f;
+            frames[f * 2 + (size_t) ch] = (int16_t) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, z[ch] + h) * 32767.0f);
+        }
+}
+
 bool FourTrack::undoPrint()
 {
-    if (playing.load() || ! canUndoPrint()) return false;
+    if (busy() || ! canUndoPrint()) return false;
     for (int ti = 0; ti < numTracks; ++ti) writeTrack (ti, undoData[(size_t) ti]);
     for (auto& u : undoData) { u.clear(); u.shrink_to_fit(); }
     position.store (0);
@@ -630,7 +677,7 @@ bool FourTrack::undoPrint()
 
 bool FourTrack::flipSide()
 {
-    if (playing.load()) return false;
+    if (busy()) return false;
     // the tape's length is its longest track: every track turns over around it
     const auto len = getLongest();
     std::array<std::vector<int16_t>, numTracks> turned;

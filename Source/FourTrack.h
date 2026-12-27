@@ -31,7 +31,10 @@ public:
     // the transport (message thread)
     void play();
     void record();
-    void stop();
+    void stop();                 // at once (for loads, flips, saves)
+    void stopWithWindDown();     // the STOP key: the motor winds down, pitch falling, as a real deck's does
+    std::atomic<bool> motor { true };    // the motor's inertia: spin-up on PLAY, wind-down on STOP (off in tests)
+    bool busy() const { return playing.load() || winding.load(); }
     void rewind();
     void locate (juce::int64 frame) { position.store (juce::jmax ((juce::int64) 0, frame)); }
     // the master as the panel draws it: per column of [from, to), the loudest of the audible tracks
@@ -205,6 +208,33 @@ private:
     std::vector<float> mixL, mixR;
     std::array<std::vector<int16_t>, numTracks> undoData;
     std::atomic<int> side { 0 };
+    std::atomic<bool> winding { false }, freshStart { false };
+    bool wasMoving = false;
+    // tape tone: a one-pole low-pass, for slower tape (duller) and each bounce generation
+    struct Dull
+    {
+        float z[2] {};
+        void process (float* l, float* r, int n, double cutoff, double sr)
+        {
+            if (cutoff >= 0.45 * sr) return;
+            const float a = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / sr));
+            for (int i = 0; i < n; ++i) { z[0] += a * (l[i] - z[0]); l[i] = z[0]; z[1] += a * (r[i] - z[1]); r[i] = z[1]; }
+        }
+    };
+    Dull playDull;
+    std::array<Dull, numTracks> recDull;
+public:
+    // how dull the tape is at a speed: full range at normal speed and above, the highs falling off below
+    static double speedCutoff (double r) { return r >= 0.999 ? 1.0e9 : 20000.0 * r * r; }
+    // a hot input on tape: clean to about -4 dBFS, then rounding off softly towards full scale
+    static float tapeSat (float x)
+    {
+        const float a = std::abs (x);
+        return a < 0.6f ? x : std::copysign (0.6f + 0.4f * std::tanh ((a - 0.6f) / 0.4f), x);
+    }
+private:
+    // one more generation: a little hiss and a little less top, as bouncing between tracks gives
+    void generationLoss (std::vector<int16_t>& frames);
     std::vector<int16_t> readTrack (int t) const;
     void writeTrack (int t, const std::vector<int16_t>& frames);
 };

@@ -400,6 +400,7 @@ static int runTest (int argc, char** argv)
             }
         };
         double e = 0;
+        tape.motor = false;     // no spin-up or wind-down: the lengths below are exact
         tape.clickOn = true; tape.countIn = true; tape.clickBpm = 120.0;
         tape.setArmed (0, true);
         tape.record();
@@ -506,6 +507,23 @@ static int runTest (int argc, char** argv)
                 tape.flipSide();
                 check (ok && tape.getSide() == 0 && tape.getLength (0) == l1 && tape.getPosition() == len / 4,
                        "flipping to side B turns the tape over (4 3 2 1, backwards) and back again");
+            }
+            {
+                // closer to real tape: a hot input saturates, a bounce is a generation down, the motor winds down
+                std::vector<float> l (64), r (64);
+                for (int i = 0; i < 64; ++i) l[(size_t) i] = r[(size_t) i] = (i % 2 ? 1.5f : -1.5f);
+                check (std::abs (FourTrack::speedCutoff (0.5) - 5000.0) < 1.0 && FourTrack::speedCutoff (1.0) > 1.0e8, "slower tape is duller");
+                check (std::abs (FourTrack::tapeSat (0.3f) - 0.3f) < 1.0e-6f && FourTrack::tapeSat (1.5f) < 1.0f && FourTrack::tapeSat (1.5f) > 0.95f,
+                       "a hot input rounds off softly on the way to tape");
+                tape.motor = true;
+                tape.rewind(); tape.play(); roll (20);
+                const auto before = tape.getPosition();
+                tape.stopWithWindDown();
+                roll (2);
+                const bool still = tape.getPosition() > before && tape.busy();
+                roll (60);
+                check (still && ! tape.busy(), "STOP lets the motor wind down, then the tape rests");
+                tape.motor = false;
             }
             tape.inputLatency = 0;
             tape.newTape();
