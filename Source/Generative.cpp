@@ -486,6 +486,7 @@ juce::String Generative::toString() const
     s.add ("v=1");
     s.add ("root=" + juce::String (root.load()));
     s.add ("scale=" + juce::String (scale.load()));
+    s.add ("preset=" + presetName.removeCharacters (";="));
     for (int v = 0; v < numVoices; ++v)
     {
         const auto& vc = voice[v];
@@ -515,6 +516,7 @@ void Generative::fromString (const juce::String& str)
     auto num = [&] (const juce::String& k, double def) { auto it = kv.find (k); return it == kv.end() ? def : it->second.getDoubleValue(); };
     root = juce::jlimit (0, 11, (int) num ("root", 0));
     scale = juce::jlimit (0, numScales - 1, (int) num ("scale", 0));
+    presetName = kv.count ("preset") ? kv["preset"] : juce::String();
     for (int v = 0; v < numVoices; ++v)
     {
         auto& vc = voice[v];

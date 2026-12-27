@@ -54,6 +54,7 @@ public:
     Generative();
 
     std::atomic<int> root { 0 }, scale { 0 };     // the key every voice plays in
+    juce::String presetName;                      // the UI's: the preset this came from ("" none)
     Voice voice[numVoices];
 
     void setKind (int v, int kind);    // a new kind: its own starting pattern and settings

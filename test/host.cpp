@@ -9,6 +9,7 @@
 #include "../Source/FourTrack.h"
 #include "../Source/FxChain.h"
 #include "../Source/Generative.h"
+#include "../Source/GenPresets.h"
 #include "../Source/PluginEditor.h"
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
@@ -530,6 +531,29 @@ static int runTest (int argc, char** argv)
             }
             std::printf ("     1:1 %d steps, 3:4 %d steps\n", count[0], count[1]);
             check (std::abs (count[0] - 64) <= 1 && std::abs (count[1] - 48) <= 1, "a 3:4 polyrhythm plays 3 steps to the clock's 4");
+        }
+        {
+            // every ready-made preset plays by itself, and a preset saves and loads by name
+            bool allPlay = true;
+            for (auto& pr : genPresets())
+            {
+                Generative pg;
+                pr.apply (pg);
+                int notes = 0; double pb = 0;
+                for (int b = 0; b < 1000; ++b)
+                {
+                    const int pn = pg.process (pb, 120.0, true, b == 0, blk, sr, chans, ev);
+                    for (int i = 0; i < pn; ++i) if ((ev[i].s & 0xF0) == 0x90) ++notes;
+                    pb += blk * 120.0 / 60.0 / sr;
+                }
+                if (notes < 6) { allPlay = false; std::printf ("     %s: %d notes\n", pr.name, notes); }
+            }
+            check (allPlay && genPresets().size() >= 10, "every GEN preset plays by itself");
+            Generative ps; genPresets()[3].apply (ps); ps.voice[1].cell[0][2] = 7;
+            Generative pl;
+            check (saveGenPreset (ps, "test preset") && loadGenPreset (pl, "test preset") && pl.voice[1].cell[0][2].load() == 7
+                   && userGenPresets().contains ("test preset"), "your GEN presets save and load by name");
+            deleteGenPreset ("test preset");
         }
         Generative g2; g2.fromString (gen.toString());
         bool same = g2.root.load() == gen.root.load();

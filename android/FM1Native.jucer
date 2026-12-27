@@ -27,6 +27,8 @@
       <FILE id="9e41c3" name="Generative.h" compile="0" resource="0" file="../Source/Generative.h"/>
       <FILE id="9e41c4" name="GenPanel.cpp" compile="1" resource="0" file="../Source/GenPanel.cpp"/>
       <FILE id="9e41c5" name="GenPanel.h" compile="0" resource="0" file="../Source/GenPanel.h"/>
+      <FILE id="9e41c6" name="GenPresets.cpp" compile="1" resource="0" file="../Source/GenPresets.cpp"/>
+      <FILE id="9e41c7" name="GenPresets.h" compile="0" resource="0" file="../Source/GenPresets.h"/>
       <FILE id="17d1b7" name="HubComponent.cpp" compile="1" resource="0" file="../Source/HubComponent.cpp"/>
       <FILE id="7eae30" name="HubComponent.h" compile="0" resource="0" file="../Source/HubComponent.h"/>
       <FILE id="b3c41a" name="KnobLook.h" compile="0" resource="0" file="../Source/KnobLook.h"/>

@@ -48,7 +48,8 @@ target_sources(FM1Native PRIVATE
     Source/FxChain.cpp
     Source/FxPanel.cpp
     Source/Generative.cpp
-    Source/GenPanel.cpp)
+    Source/GenPanel.cpp
+    Source/GenPresets.cpp)
 
 target_compile_definitions(FM1Native PUBLIC
     JUCE_WEB_BROWSER=0

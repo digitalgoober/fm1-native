@@ -1,4 +1,5 @@
 #include "GenPanel.h"
+#include "GenPresets.h"
 
 namespace
 {
@@ -67,6 +68,7 @@ GenPanel::GenPanel (Generative& g) : gen (g)
         };
         addAndMakeVisible (s);
     }
+    setWantsKeyboardFocus (true);
     setSize (baseW, baseH);
     select (0);
     startTimerHz (30);
@@ -137,6 +139,11 @@ bool GenPanel::cellAt (juce::Point<int> p, int& row, int& col) const
 void GenPanel::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.getPosition();
+    grabKeyboardFocus();
+    if (presetBox().contains (p)) { showPresetMenu(); return; }
+    if (prevBox().contains (p)) { stepPreset (-1); return; }
+    if (nextBox().contains (p)) { stepPreset (1); return; }
+    if (saveBox().contains (p)) { savePreset(); return; }
     for (int v = 0; v < Generative::numVoices; ++v)
     {
         if (lamp (v).expanded (6).contains (p))
@@ -172,6 +179,99 @@ void GenPanel::mouseDrag (const juce::MouseEvent& e)
     repaint();
 }
 
+bool GenPanel::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::upKey)   { stepPreset (-1); return true; }
+    if (k == juce::KeyPress::downKey) { stepPreset (1); return true; }
+    return false;
+}
+
+void GenPanel::loadPreset (int index)
+{
+    const auto& built = genPresets();
+    const auto user = userGenPresets();
+    if (index < (int) built.size())
+    {
+        built[(size_t) index].apply (gen);
+        gen.presetName = built[(size_t) index].name;
+    }
+    else if (index - (int) built.size() < user.size())
+    {
+        const auto name = user[index - (int) built.size()];
+        loadGenPreset (gen, name);
+        gen.presetName = name;
+    }
+    else return;
+    select (selected);
+    changed();
+    repaint();
+}
+
+void GenPanel::stepPreset (int dir)
+{
+    const auto& built = genPresets();
+    const auto user = userGenPresets();
+    const int total = (int) built.size() + user.size();
+    int at = -1;
+    for (int i = 0; i < (int) built.size(); ++i) if (gen.presetName == built[(size_t) i].name) at = i;
+    if (at < 0 && user.contains (gen.presetName)) at = (int) built.size() + user.indexOf (gen.presetName);
+    loadPreset (juce::jlimit (0, total - 1, at < 0 ? 0 : at + dir));
+}
+
+juce::String GenPanel::presetCredit() const
+{
+    for (auto& p : genPresets()) if (gen.presetName == p.name) return p.credit;
+    return userGenPresets().contains (gen.presetName) ? juce::String ("YOUR PRESET") : juce::String();
+}
+
+void GenPanel::showPresetMenu()
+{
+    juce::PopupMenu m;
+    const auto& built = genPresets();
+    const auto user = userGenPresets();
+    m.addSectionHeader ("READY-MADE");
+    for (int i = 0; i < (int) built.size(); ++i) m.addItem (1 + i, built[(size_t) i].name, true, gen.presetName == built[(size_t) i].name);
+    m.addSectionHeader ("YOURS");
+    if (user.isEmpty()) m.addItem (-1, "(SAVE ONE WITH SAVE)", false);
+    for (int i = 0; i < user.size(); ++i) m.addItem (1 + (int) built.size() + i, user[i], true, gen.presetName == user[i]);
+    if (user.contains (gen.presetName))
+    {
+        m.addSeparator();
+        m.addItem (9000, "Delete \"" + gen.presetName + "\"");
+    }
+    m.addItem (9001, "Show the presets folder");
+    juce::Component::SafePointer<GenPanel> self (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (presetBox())), [self] (int r)
+    {
+        if (self == nullptr || r == 0) return;
+        if (r == 9000) { deleteGenPreset (self->gen.presetName); self->gen.presetName = {}; self->changed(); self->repaint(); }
+        else if (r == 9001) genPresetFolder().startAsProcess();
+        else self->loadPreset (r - 1);
+    });
+}
+
+void GenPanel::savePreset()
+{
+    saveWindow = std::make_unique<juce::AlertWindow> ("Save GEN preset", "A name for it (the key, the scale and all four voices are saved):", juce::MessageBoxIconType::NoIcon);
+    const bool mine = userGenPresets().contains (gen.presetName);
+    saveWindow->addTextEditor ("name", mine ? gen.presetName : juce::String ("My preset"));
+    saveWindow->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    saveWindow->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<GenPanel> self (this);
+    saveWindow->enterModalState (true, juce::ModalCallbackFunction::create ([self] (int r)
+    {
+        if (self == nullptr || self->saveWindow == nullptr) return;
+        const auto name = juce::File::createLegalFileName (self->saveWindow->getTextEditorContents ("name").trim());
+        if (r == 1 && name.isNotEmpty() && saveGenPreset (self->gen, name))
+        {
+            self->gen.presetName = name;
+            self->changed();
+        }
+        self->saveWindow.reset();
+        self->repaint();
+    }), false);
+}
+
 void GenPanel::timerCallback()
 {
     // follow changes made by the voices themselves (LIFE, MUTATE) and settings loaded elsewhere
@@ -186,20 +286,47 @@ void GenPanel::paint (juce::Graphics& g)
     g.setColour (Theme::ink);
     g.drawRect (getLocalBounds().toFloat(), 1.5f);
 
-    // header
+    // header: the preset, and the key
     g.setFont (Theme::mono (28.0f, true));
-    g.drawText ("GEN", 20, 26, 120, 40, juce::Justification::left);
+    g.drawText ("GEN", 20, 24, 80, 40, juce::Justification::left);
+    {
+        auto b = presetBox();
+        g.setColour (Theme::ink);
+        g.drawRect (b.toFloat(), 1.5f);
+        g.setFont (Theme::mono (14.0f, true));
+        g.drawText (gen.presetName.isEmpty() ? juce::String ("PRESETS") : gen.presetName.toUpperCase(), b.reduced (10, 0).withTrimmedRight (16), juce::Justification::centredLeft, true);
+        juce::Path tri;
+        const float x = (float) b.getRight() - 16, y = (float) b.getCentreY();
+        tri.addTriangle (x - 5, y - 3, x + 5, y - 3, x, y + 3);
+        g.fillPath (tri);
+        auto arrow = [&] (juce::Rectangle<int> r, bool left)
+        {
+            g.drawRect (r.toFloat(), 1.5f);
+            juce::Path p;
+            const float cx = (float) r.getCentreX(), cy = (float) r.getCentreY();
+            if (left) p.addTriangle (cx + 4, cy - 6, cx + 4, cy + 6, cx - 5, cy);
+            else      p.addTriangle (cx - 4, cy - 6, cx - 4, cy + 6, cx + 5, cy);
+            g.fillPath (p);
+        };
+        arrow (prevBox(), true);
+        arrow (nextBox(), false);
+        g.drawRect (saveBox().toFloat(), 1.5f);
+        g.drawText ("SAVE", saveBox(), juce::Justification::centred);
+        g.setFont (Theme::mono (10.5f));
+        g.setColour (Theme::ink.withAlpha (0.8f));
+        const auto credit = presetCredit();
+        g.drawFittedText (credit.isNotEmpty() ? credit.toUpperCase() : juce::String ("PICK A PRESET, OR CLICK THE GRID. UP AND DOWN STEP THROUGH THE PRESETS."),
+                          100, 60, 700, 26, juce::Justification::topLeft, 2);
+    }
     g.setFont (Theme::mono (11.0f));
     g.setColour (Theme::ink.withAlpha (0.8f));
-    g.drawText ("VOICES THAT PLAY THEMSELVES", 100, 30, 230, 14, juce::Justification::left);
-    g.drawText ("CLICK THE GRID TO CHANGE THEM", 100, 46, 230, 14, juce::Justification::left);
     g.drawText ("KEY", gx + 470, 18, 60, 14, juce::Justification::left);
     g.drawText ("SCALE", gx + 548, 18, 80, 14, juce::Justification::left);
     if (transportText)
     {
         g.setColour (Theme::ink);
         g.setFont (Theme::mono (12.0f, true));
-        g.drawText (transportText(), gx + 720, 34, 470, 26, juce::Justification::right);
+        g.drawText (transportText(), 700, baseH - 36, 526, 20, juce::Justification::right);
     }
 
     // the voices
@@ -329,7 +456,8 @@ void GenPanel::paint (juce::Graphics& g)
         "CLICK OR DRAG TO PLANT CELLS. EACH STEP PLAYS THE LIVE CELLS IN ITS COLUMN; THE GRID EVOLVES AS IT GOES.",
         "EACH COLUMN'S HEIGHT IS THE CHANCE THAT STEP PLAYS THE NEXT NOTE OF THE CHORD. DRIFT MOVES THE CHORD.",
     };
-    g.drawFittedText (help[juce::jlimit (0, 3, gen.voice[selected].kind.load())], gx - 14, gy - 34, 720, 14, juce::Justification::left, 1);
+    g.setFont (Theme::mono (10.5f));
+    g.drawFittedText (help[juce::jlimit (0, 3, gen.voice[selected].kind.load())], 20, baseH - 40, 670, 28, juce::Justification::centredLeft, 2);
 
     const int kd = gen.voice[selected].kind.load();
     for (int k = 0; k < Generative::numParams + 2; ++k)
@@ -349,6 +477,6 @@ void GenPanel::paint (juce::Graphics& g)
     {
         g.setColour (Theme::ink.withAlpha (0.8f));
         g.setFont (Theme::mono (10.0f));
-        g.drawText ("GENERATION " + juce::String (gen.voice[selected].generation.load()), gx + 720, gy - 34, 470, 14, juce::Justification::right);
+        g.drawText ("GENERATION " + juce::String (gen.voice[selected].generation.load()), 900, 68, 326, 14, juce::Justification::right);
     }
 }

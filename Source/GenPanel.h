@@ -20,16 +20,28 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void select (int v);
+    bool keyPressed (const juce::KeyPress&) override;   // up and down: the previous or next preset
 
 private:
     void timerCallback() override;
     void showVoice();
     void changed() { if (onChange) onChange(); }
-    juce::Rectangle<int> card (int v) const { return { 20, 96 + v * 150, 286, 138 }; }
+    juce::Rectangle<int> card (int v) const { return { 20, 104 + v * 142, 286, 132 }; }
     juce::Rectangle<int> lamp (int v) const { return card (v).withSize (34, 34).translated (card (v).getWidth() - 46, 12); }
-    static constexpr int gx = 340, gy = 96, pitch = 54, cell = 46;
+    static constexpr int gx = 340, gy = 104, pitch = 54, cell = 46;
     juce::Rectangle<int> gridArea() const { return { gx - 14, gy - 14, Generative::cols * pitch + 20, Generative::rows * pitch + 20 }; }
     bool cellAt (juce::Point<int>, int& row, int& col) const;
+    // presets: the ready-made ones, then yours
+    juce::Rectangle<int> presetBox() const { return { 100, 26, 330, 32 }; }
+    juce::Rectangle<int> prevBox() const   { return { 436, 26, 32, 32 }; }
+    juce::Rectangle<int> nextBox() const   { return { 472, 26, 32, 32 }; }
+    juce::Rectangle<int> saveBox() const   { return { 512, 26, 70, 32 }; }
+    void showPresetMenu();
+    void stepPreset (int dir);
+    void loadPreset (int index);         // 0.. built-ins, then user presets
+    void savePreset();
+    juce::String presetCredit() const;
+    std::unique_ptr<juce::AlertWindow> saveWindow;
 
     Generative& gen;
     int selected = 0;
