@@ -323,6 +323,8 @@ public:
             engine.fm[i]->setSide (i);
             editor[i].reset (dynamic_cast<FM1Editor*> (engine.fm[i]->createEditorIfNeeded()));
             editor[i]->setFixedScale (true);
+            // the Firmware Hub needs the room: this FM-1 on its own
+            editor[i]->onWantsRoom = [this, i] { view = i == 2 ? 4 : i; if (count == 1) view = 0; layout(); repaint(); };
             addChildComponent (*editor[i]);
             engine.fx[i].fromString (settings->getValue ("fx" + ab));
             // its effects, in a strip above it
@@ -556,8 +558,15 @@ private:
             strip[i]->setTitle (count == 1 ? juce::String ("FM-1 FX") : fmName (i) + " FX");
             if (shows (i)) shown.push_back (i);
         }
+        // several at once: compact FM-1s (no library sidebar or footer) and narrow strips, so all of it shows bigger
+        const bool compact = shown.size() > 1;
+        for (int i = 0; i < maxFm; ++i)
+        {
+            editor[i]->setCompact (compact);
+            strip[i]->setNarrow (compact);
+        }
         const double ds = juce::jmax (1.0, (double) juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale);
-        const int W = FM1Editor::baseW, H = FM1Editor::baseH;
+        const int W = compact ? FM1Editor::compactW : FM1Editor::baseW, H = compact ? FM1Editor::compactH : FM1Editor::baseH;
         // an FM-1 and its effects strip above it, as one unit
         constexpr int gap = 8;
         const int UH = H + FxPanel::stripH + gap;
@@ -578,8 +587,7 @@ private:
             editor[i]->setTopLeftPosition (0, 0);
             editor[i]->setTransform (juce::AffineTransform::scale (f).translated (x, std::round (y + (FxPanel::stripH + gap) * f)));
         };
-        static_assert (TapePanel::baseW == FM1Editor::baseW && TapePanel::baseH == FM1Editor::baseH, "the 4-track is drawn at the FM-1's size");
-        static_assert (FxPanel::stripW == FM1Editor::baseW, "the effects strip is as wide as the FM-1");
+        static_assert (FxPanel::stripW == FM1Editor::baseW && FxPanel::narrowW == FM1Editor::compactW, "the effects strip is as wide as the FM-1");
         if (genView())
         {
             const float f = (float) juce::jmin ((double) area.getWidth() / GenPanel::baseW, (double) area.getHeight() / GenPanel::baseH);
@@ -590,10 +598,11 @@ private:
         else if (tapeView())
         {
             // no pixel screen to keep sharp: the deck fills the window
-            const float f = (float) juce::jmin ((double) area.getWidth() / W, (double) area.getHeight() / H);
+            const int TW = TapePanel::baseW, TH = TapePanel::baseH;
+            const float f = (float) juce::jmin ((double) area.getWidth() / TW, (double) area.getHeight() / TH);
             tapePanel.setTopLeftPosition (0, 0);
-            tapePanel.setTransform (juce::AffineTransform::scale (f).translated (std::round ((float) area.getX() + ((float) area.getWidth() - W * f) * 0.5f),
-                                                                                 std::round ((float) area.getY() + ((float) area.getHeight() - H * f) * 0.5f)));
+            tapePanel.setTransform (juce::AffineTransform::scale (f).translated (std::round ((float) area.getX() + ((float) area.getWidth() - TW * f) * 0.5f),
+                                                                                 std::round ((float) area.getY() + ((float) area.getHeight() - TH * f) * 0.5f)));
         }
         else if (! shown.empty())
         {

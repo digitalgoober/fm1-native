@@ -190,7 +190,7 @@ void GenPanel::paint (juce::Graphics& g)
     g.setFont (Theme::mono (28.0f, true));
     g.drawText ("GEN", 20, 26, 120, 40, juce::Justification::left);
     g.setFont (Theme::mono (11.0f));
-    g.setColour (Theme::ink.withAlpha (0.6f));
+    g.setColour (Theme::ink.withAlpha (0.8f));
     g.drawText ("VOICES THAT PLAY THEMSELVES", 100, 30, 230, 14, juce::Justification::left);
     g.drawText ("CLICK THE GRID TO CHANGE THEM", 100, 46, 230, 14, juce::Justification::left);
     g.drawText ("KEY", gx + 470, 18, 60, 14, juce::Justification::left);
@@ -213,7 +213,7 @@ void GenPanel::paint (juce::Graphics& g)
         g.setColour (Theme::ink);
         g.drawRoundedRectangle (r, 8, sel ? 3.0f : 1.2f);
         g.setFont (Theme::mono (11.0f));
-        g.setColour (Theme::ink.withAlpha (0.55f));
+        g.setColour (Theme::ink.withAlpha (0.8f));
         g.drawText ("VOICE " + juce::String (v + 1), (int) r.getX() + 14, (int) r.getY() + 10, 120, 14, juce::Justification::left);
         g.setColour (Theme::ink);
         g.setFont (Theme::mono (22.0f, true));
@@ -222,7 +222,7 @@ void GenPanel::paint (juce::Graphics& g)
         juce::String to = juce::String ("TO ") + Generative::targetName (vc.target.load());
         if (vc.target.load() == Generative::toMidi) to << " CH " << vc.channel.load();
         g.drawText (to, (int) r.getX() + 14, (int) r.getY() + 60, 260, 16, juce::Justification::left);
-        g.setColour (Theme::ink.withAlpha (0.55f));
+        g.setColour (Theme::ink.withAlpha (0.8f));
         g.drawText (juce::String (Generative::rateName (vc.rate.load())) + "  " + Generative::scaleName (gen.scale.load()),
                     (int) r.getX() + 14, (int) r.getY() + 78, 260, 16, juce::Justification::left);
         // its ON lamp
@@ -317,7 +317,7 @@ void GenPanel::paint (juce::Graphics& g)
 
     // what clicking does, for this kind
     const int y = gy + Generative::rows * pitch + 22;
-    g.setColour (Theme::ink.withAlpha (0.6f));
+    g.setColour (Theme::ink.withAlpha (0.8f));
     g.setFont (Theme::mono (10.0f));
     g.drawText ("KIND", gx - 14, y + 2, 100, 14, juce::Justification::left);
     g.drawText ("PLAYS", gx + 104, y + 2, 100, 14, juce::Justification::left);
@@ -347,7 +347,7 @@ void GenPanel::paint (juce::Graphics& g)
     }
     if (kd == Generative::kindLife)
     {
-        g.setColour (Theme::ink.withAlpha (0.55f));
+        g.setColour (Theme::ink.withAlpha (0.8f));
         g.setFont (Theme::mono (10.0f));
         g.drawText ("GENERATION " + juce::String (gen.voice[selected].generation.load()), gx + 720, gy - 34, 470, 14, juce::Justification::right);
     }

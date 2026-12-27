@@ -7,7 +7,7 @@ namespace Theme
     const juce::Colour paper   { 0xfff4f3ef };
     const juce::Colour paper2  { 0xffe9e8e4 };
     const juce::Colour ink     { 0xff111111 };
-    const juce::Colour grey    { 0xff777777 };
+    const juce::Colour grey    { 0xff4f4f4f };   // secondary text, dark enough to read small
     const juce::Colour rule    { 0xffd3d1ca };
     const juce::Colour orange  { 0xffff5a1f };
     const juce::Colour orangeSoft { 0xffffb08f };

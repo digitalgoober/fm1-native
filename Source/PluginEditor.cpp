@@ -25,7 +25,7 @@ void SideList::paint (juce::Graphics& g)
         g.setColour (it.on ? juce::Colours::white : Theme::ink);
         g.setFont (Theme::mono (13.0f));
         g.drawText (it.text, r.reduced (16, 0), juce::Justification::centredLeft, true);
-        g.setColour (it.on ? juce::Colours::white : juce::Colour (0xff999999));
+        g.setColour (it.on ? juce::Colours::white : juce::Colour (0xff555555));
         g.setFont (Theme::mono (9.0f));
         g.drawText (it.right, r.reduced (16, 0), juce::Justification::centredRight);
     }
@@ -51,9 +51,7 @@ FM1Editor::FM1Editor (FM1Processor& p) : juce::AudioProcessorEditor (p), proc (p
     sideView.setScrollBarsShown (true, false);
     sideView.setScrollBarThickness (6);
 
-    // the FM-1 at whole pixels in the middle of the stage
-    const int stageX = 230, stageW = baseW - 230, stageY = 56, stageH = baseH - 56 - 32;
-    panel.setTopLeftPosition (stageX + (stageW - PanelComponent::width) / 2, stageY + (stageH - PanelComponent::height) / 2 - 14);
+    placePanel();
     hub.setBounds (232, 56, baseW - 232, baseH - 56 - 32);
     hub.onLoad = [this] (const juce::String& id) { play (id); showPage (false); };
     hub.onFiltersChanged = [this] { refreshSidebar(); };
@@ -72,7 +70,59 @@ FM1Editor::~FM1Editor()
 
 void FM1Editor::resized()
 {
-    content.setBounds (0, 0, baseW, baseH);
+    content.setBounds (0, 0, contentW(), contentH());
+}
+
+void FM1Editor::placePanel()
+{
+    if (compact)
+    {
+        panel.setTopLeftPosition ((compactW - PanelComponent::width) / 2, 52);
+        return;
+    }
+    // the FM-1 at whole pixels in the middle of the stage
+    const int stageX = 230, stageW = baseW - 230, stageY = 56, stageH = baseH - 56 - 32;
+    panel.setTopLeftPosition (stageX + (stageW - PanelComponent::width) / 2, stageY + (stageH - PanelComponent::height) / 2 - 14);
+}
+
+void FM1Editor::setCompact (bool c)
+{
+    if (c == compact) return;
+    compact = c;
+    if (compact && hubShown) showPage (false);
+    sideView.setVisible (! compact);
+    placePanel();
+    content.setSize (contentW(), contentH());
+    setSize (contentW(), contentH());
+    content.repaint();
+}
+
+void FM1Editor::showFirmwareMenu()
+{
+    juce::PopupMenu m;
+    auto& lib = *proc.library;
+    const auto cur = proc.getFirmwareId();
+    m.addSectionHeader ("LIBRARY");
+    auto& inst = lib.getInstalled();
+    for (int i = 0; i < inst.size(); ++i)
+        m.addItem (1 + i, (lib.isFavorite (inst[i].id) ? juce::String::fromUTF8 ("\xe2\x98\x85 ") : juce::String()) + inst[i].name
+                              + (inst[i].emulated ? "   (emulated)" : ""), true, inst[i].id == cur);
+    m.addSeparator();
+    m.addItem (10000, "Firmware Hub...");
+    if (proc.getLoadError().isNotEmpty()) m.addItem (10001, "Why it stopped...");
+    juce::Component::SafePointer<FM1Editor> self (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&content).withTargetScreenArea (content.localAreaToGlobal (firmwareArea())), [self] (int r)
+    {
+        if (self == nullptr || r == 0) return;
+        auto& ins = self->proc.library->getInstalled();
+        if (r == 10000)
+        {
+            if (self->onWantsRoom) self->onWantsRoom();
+            if (self != nullptr) self->showPage (true);
+        }
+        else if (r == 10001) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "FM-1 Native", self->proc.getLoadError());
+        else if (juce::isPositiveAndBelow (r - 1, ins.size())) self->play (ins[r - 1].id);
+    });
 }
 
 void FM1Editor::play (const juce::String& id)
@@ -160,8 +210,8 @@ void FM1Editor::timerCallback()
     meter = juce::jmax (pk, meter * 0.85f);
     if (auto m = proc.getMidiActivity(); m != lastMidi) { lastMidi = m; midiFlash = 4; }
     else if (midiFlash > 0) --midiFlash;
-    content.repaint (0, 0, baseW, 56);
-    content.repaint (0, baseH - 32, baseW, 32);
+    content.repaint (0, 0, contentW(), 56);
+    if (! compact) content.repaint (0, baseH - 32, baseW, 32);
 
     // the display's scale changed (moved to another screen, or the host scaled us)
     auto d = juce::Component::getApproximateScaleFactorForComponent (this);
@@ -178,7 +228,7 @@ void FM1Editor::applyScale()
     if (k <= 0) k = juce::jmax (1, juce::roundToInt (displayScale));
     const float s = fixedScale ? 1.0f : (float) (k / displayScale);
     content.setTransform (juce::AffineTransform::scale (s));
-    setSize (juce::roundToInt (baseW * s), juce::roundToInt (baseH * s));
+    setSize (juce::roundToInt (contentW() * s), juce::roundToInt (contentH() * s));
 }
 
 void FM1Editor::showScaleMenu()
@@ -279,6 +329,7 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     auto& p = ed.proc;
     const int W = baseW, H = baseH;
     g.fillAll (Theme::paper);
+    if (ed.compact) { paintCompact (g); return; }
 
     // top bar
     g.setColour (Theme::orange);
@@ -472,10 +523,70 @@ void FM1Editor::Content::paint (juce::Graphics& g)
     g.drawText ("CPU " + juce::String (juce::roundToInt (p.getCpu() * 100.0f)).paddedLeft ('0', 2) + "%", W - 140, H - 30, 120, 28, juce::Justification::centredRight);
 }
 
+// the header of the app's several-FM-1s view: bigger type, and only what's needed there
+void FM1Editor::Content::paintCompact (juce::Graphics& g)
+{
+    auto& p = ed.proc;
+    const int W = compactW;
+    auto box = [&] (juce::Rectangle<int> r, const juce::String& t, bool on, juce::Colour fill, juce::Justification j = juce::Justification::centred)
+    {
+        if (on) { g.setColour (fill); g.fillRect (r); }
+        g.setColour (on ? fill : Theme::ink);
+        g.drawRect (r.toFloat(), 1.5f);
+        g.setColour (on ? juce::Colours::white : Theme::ink);
+        g.setFont (Theme::mono (14.0f, true));
+        g.drawText (t, j == juce::Justification::centred ? r : r.reduced (10, 0), j, true);
+    };
+
+    // the firmware playing: click for the library and the Hub
+    {
+        auto fa = ed.firmwareArea();
+        const auto id = p.getFirmwareId();
+        const bool stopped = p.getLoadError().isNotEmpty();
+        juce::String name = "NO FIRMWARE";
+        if (auto* inst = p.library->findInstalled (id)) name = inst->name.toUpperCase();
+        if (stopped) name << " (STOPPED)";
+        box (fa, name, stopped, Theme::orange, juce::Justification::centredLeft);
+        juce::Path tri;
+        const float x = (float) fa.getRight() - 16, y = (float) fa.getCentreY();
+        tri.addTriangle (x - 5, y - 3, x + 5, y - 3, x, y + 3);
+        g.setColour (stopped ? juce::Colours::white : Theme::ink);
+        g.fillPath (tri);
+    }
+    box (ed.learnArea(), "MIDI LEARN", ed.panel.learnMode, Theme::orange);
+    g.setColour (ed.midiFlash > 0 ? Theme::orange : Theme::rule);
+    g.fillEllipse ((float) ed.learnArea().getRight() + 5, 21, 8, 8);
+    {
+        auto sa = ed.sideArea();
+        box (sa, juce::String ("FM-1 ") + juce::String::charToString ((juce::juce_wchar) ('A' + p.getSide())), false, Theme::ink);
+        g.setColour (p.beatstep->isConnected() ? Theme::orange : Theme::rule);
+        g.fillEllipse ((float) sa.getX() + 7, (float) sa.getCentreY() - 3, 6, 6);
+    }
+    {
+        auto& ctl = *p.controller;
+        juce::String cname = ctl.getName().isEmpty() ? juce::String ("NO CONTROLLER") : ctl.getName().toUpperCase() + (ctl.isOpen() ? juce::String() : juce::String (" (OFF)"));
+        box (ed.controllerArea(), cname, false, Theme::ink, juce::Justification::centredLeft);
+    }
+    box (ed.channelArea(), "CH " + (p.getChannel() == 0 ? juce::String ("ALL") : juce::String (p.getChannel())), false, Theme::ink);
+
+    // meter
+    const int bars = 14;
+    const int lit = juce::roundToInt (juce::jlimit (0.0f, 1.0f, std::sqrt (ed.meter)) * bars);
+    for (int i = 0; i < bars; ++i)
+    {
+        g.setColour (i >= lit ? Theme::rule : i >= 10 ? Theme::orange : Theme::ink);
+        g.fillRect (W - 112 + i * 7, 16, 5, 18);
+    }
+    g.setColour (Theme::ink);
+    g.fillRect (0, 48, W, 2);
+    g.drawRect (getLocalBounds().toFloat(), 1.5f);
+}
+
 void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)
 {
     auto pos = e.getPosition();
-    if (ed.navPlay().contains (pos)) ed.showPage (false);
+    if (ed.firmwareArea().contains (pos)) ed.showFirmwareMenu();
+    else if (ed.navPlay().contains (pos)) ed.showPage (false);
     else if (ed.navHub().contains (pos)) ed.showPage (true);
     else if (ed.scaleArea().contains (pos)) { if (! ed.fixedScale) ed.showScaleMenu(); }
     else if (ed.controllerArea().contains (pos)) ed.showControllerMenu();
