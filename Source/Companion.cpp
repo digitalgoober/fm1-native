@@ -75,7 +75,16 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
         {
             // the tempo over the last 24 ticks (a beat)
             if (ticks == 0 || now - lastTick.load() > 1000.0) { tickStart = now; ticks = 0; }
-            if (++ticks > 24) { bpm.store (60000.0 / (now - tickStart) * (ticks - 1) / 24.0); tickStart = now; ticks = 1; }
+            if (++ticks > 24)
+            {
+                // the tempo it sends, held steady: MIDI arrives with jitter (more when the computer is busy),
+                // and delays and slicers that follow a wobbling tempo glitch
+                const double raw = 60000.0 / (now - tickStart) * (ticks - 1) / 24.0;
+                const double prev = bpm.load();
+                const double next = prev <= 0.0 || std::abs (raw - prev) > 8.0 ? raw : prev + (raw - prev) * 0.3;
+                if (prev <= 0.0 || std::abs (next - prev) >= 0.2) bpm.store (std::round (next * 10.0) / 10.0);
+                tickStart = now; ticks = 1;
+            }
             lastTick.store (now);
             if (running.load()) clockTicks.fetch_add (1);
         }

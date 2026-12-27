@@ -525,6 +525,43 @@ static int runTest (int argc, char** argv)
                 check (still && ! tape.busy(), "STOP lets the motor wind down, then the tape rests");
                 tape.motor = false;
             }
+            {
+                // what goes on tape is exactly what came in, whatever block sizes the device gives
+                tape.newTape();
+                tape.speed = 0.0f;
+                tape.setSource (0, FourTrack::fromA); tape.setMode (0, FourTrack::stereo); tape.setTrim (0, 0.0f); tape.setArmed (0, true);
+                tape.record();
+                juce::Random rnd (7);
+                std::vector<float> want;
+                double ph = 0;
+                std::vector<float> sl (4096), sr2 (4096), z (4096), o1 (4096), o2 (4096);
+                const float* A[2] = { sl.data(), sr2.data() };
+                const float* Z[2] = { z.data(), z.data() };
+                float* O[2] = { o1.data(), o2.data() };
+                for (int k = 0; k < 300; ++k)
+                {
+                    const int m = 1 + rnd.nextInt (4000);
+                    for (int i = 0; i < m; ++i, ph += 1.0) { sl[(size_t) i] = sr2[(size_t) i] = 0.3f * (float) std::sin (ph * 0.0571); want.push_back (sl[(size_t) i]); }
+                    tape.maintain();
+                    tape.process (A, Z, Z, nullptr, 0, O, 2, m);
+                }
+                tape.stop(); tape.setArmed (0, false);
+                auto wf = juce::File::createTempFile ("exact.wav");
+                juce::String e2;
+                tape.exportTrack (0, wf, e2);
+                juce::WavAudioFormat wv;
+                std::unique_ptr<juce::AudioFormatReader> rd2 (wv.createReaderFor (new juce::FileInputStream (wf), true));
+                float worst = 1.0f;
+                if (rd2 != nullptr && rd2->lengthInSamples == (juce::int64) want.size())
+                {
+                    juce::AudioBuffer<float> got (2, (int) want.size());
+                    rd2->read (&got, 0, (int) want.size(), 0, true, true);
+                    worst = 0.0f;
+                    for (size_t i = 0; i < want.size(); ++i) worst = juce::jmax (worst, std::abs (got.getSample (0, (int) i) - FourTrack::tapeSat (want[i])));
+                }
+                wf.deleteFile();
+                check (worst < 1.0e-3f, "a recording is sample-exact whatever block sizes the device gives");
+            }
             tape.inputLatency = 0;
             tape.newTape();
         }

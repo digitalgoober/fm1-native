@@ -921,6 +921,7 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
                     else setMode (t, s);
                 }
             const int partner = ! isIn && tape.getMode (t) >= 2 ? (t ^ 1) : -1;     // a pair arms together
+            if (isIn && (monitorArea().contains (p) || armArea (t).contains (p)) && onWantsInput) onWantsInput();
             if (isIn && monitorArea().contains (p)) tape.monitorInput = ! tape.monitorInput.load();
             else if (armArea (t).contains (p)) { const bool on = ! tape.isArmed (t); tape.setArmed (t, on); if (partner >= 0) tape.setArmed (partner, on); }
             else if (muteArea (t).contains (p)) tape.setMuted (t, ! tape.isMuted (t));

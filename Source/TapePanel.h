@@ -19,6 +19,7 @@ public:
     std::function<void (int fm, juce::Rectangle<int> area)> onShowFx;   // DAC and multi-FX of an input, printed onto the tape
     std::function<int()> numInputs;     // how many FM-1s run (1-3)
     std::function<void()> onMasterChange;
+    std::function<void()> onWantsInput;     // channel 5 armed or monitored: open the interface's inputs
     void setTitle (const juce::String& t) { title = t; repaint(); }
     // tapes: each saved in its own folder under the recordings folder's "Tapes"
     std::function<void (const juce::File&)> onTapeChange;    // the tape now loaded (or none), for reopening at launch

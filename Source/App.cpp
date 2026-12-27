@@ -284,12 +284,23 @@ public:
 
     void start (const juce::XmlElement* saved)
     {
-        // two inputs, for the 4-track's channel 5 (on Android the microphone permission comes first)
+        // outputs only to start with: an input on another device than the output (a laptop's mic, say)
+        // makes a combined device, which glitches. The interface's inputs open when channel 5 wants
+        // them, or at once when the interface is the output too.
+        if (saved != nullptr && saved->getStringAttribute ("audioInputDeviceName").isNotEmpty()) wantedInput = saved->getStringAttribute ("audioInputDeviceName");
         auto open = [this, saved]
         {
-            auto err = devices.initialise (2, 2, saved, true);
+            auto err = devices.initialise (0, 2, saved, true);
             if (err.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr)
-                devices.initialiseWithDefaultDevices (2, 2);
+                devices.initialiseWithDefaultDevices (0, 2);
+            auto s = devices.getAudioDeviceSetup();
+            if (s.inputDeviceName.isNotEmpty() && s.inputDeviceName != s.outputDeviceName)
+            {
+                s.inputDeviceName = {};
+                s.inputChannels.clear();
+                s.useDefaultInputChannels = false;
+                devices.setAudioDeviceSetup (s, true);
+            }
         };
         devices.addChangeListener (this);
        #if JUCE_ANDROID
@@ -307,11 +318,31 @@ public:
         changeListenerCallback (nullptr);
     }
 
+    // channel 5 wants the interface: the one picked before, else the output's own inputs, else the default
+    void openInputs()
+    {
+        auto s = devices.getAudioDeviceSetup();
+        if (s.inputDeviceName.isNotEmpty() && ! s.inputChannels.isZero()) return;
+        auto* type = devices.getCurrentDeviceTypeObject();
+        if (type == nullptr) return;
+        const auto names = type->getDeviceNames (true);
+        if (names.isEmpty()) return;
+        s.inputDeviceName = names.contains (wantedInput) ? wantedInput
+                          : names.contains (s.outputDeviceName) ? s.outputDeviceName
+                          : names[juce::jmax (0, type->getDefaultDeviceIndex (true))];
+        s.inputChannels.clear();
+        s.inputChannels.setRange (0, 2, true);
+        s.useDefaultInputChannels = false;
+        devices.setAudioDeviceSetup (s, true);
+    }
+    juce::String wantedInput;
+
     // channel 5's recordings are lined up by what the interface delays: in, then out to your ears
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
         if (auto* d = devices.getCurrentAudioDevice())
             tape.inputLatency = d->getInputLatencyInSamples() + d->getOutputLatencyInSamples();
+        if (auto in = devices.getAudioDeviceSetup().inputDeviceName; in.isNotEmpty()) wantedInput = in;   // picked in Settings, or opened for channel 5
     }
 
     void setCount (int n) { mixer->count.store (n); }
@@ -374,6 +405,7 @@ public:
         tapePanel.setTitle (settings->getValue ("tapeTitle", "FM-1 native sessions"));
         tapePanel.onTitleChange = [this] (const juce::String& t) { settings->setValue ("tapeTitle", t); };
         tapePanel.onShowFx = [this] (int i, juce::Rectangle<int> r) { showFx (i, getLocalArea (&tapePanel, r)); };
+        tapePanel.onWantsInput = [this] { engine.openInputs(); };
         tapePanel.numInputs = [this] { return count; };
         tapePanel.onTapeChange = [this] (const juce::File& f) { settings->setValue ("tape", f.getFullPathName()); };
         engine.tape.clickOn = settings->getBoolValue ("click", false);
@@ -395,6 +427,7 @@ public:
         addChildComponent (genPanel);
         setWantsKeyboardFocus (true);
         auto audio = settings->getXmlValue ("audio");
+        engine.wantedInput = settings->getValue ("audioInput");
         engine.start (audio.get());
         // the tape that was loaded last time (once the device has set the rate)
         if (auto last = juce::File (settings->getValue ("tape")); settings->getValue ("tape").isNotEmpty() && last.existsAsFile())
@@ -451,6 +484,7 @@ public:
         settings->setValue ("midiOut", engine.midiOut.id);
         if (auto xml = engine.devices.createStateXml())
             settings->setValue ("audio", xml.get());
+        settings->setValue ("audioInput", engine.wantedInput);
         settings->saveIfNeeded();
     }
 
