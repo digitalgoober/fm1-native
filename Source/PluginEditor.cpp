@@ -200,12 +200,54 @@ void FM1Editor::refreshSidebar()
         };
         sideView.setBounds (0, 56 + 6, 228, baseH - 56 - 32 - 6);
     }
-    side.setSize (sideView.getWidth() - (sideView.isVerticalScrollBarShown() ? 6 : 0), 1);
+    // keep the list where it was (picking a firmware used to jump it back to the top)
+    const auto pos = sideView.getViewPosition();
+    side.setSize (sideView.getWidth() - (sideView.isVerticalScrollBarShown() ? 6 : 0), side.getHeight());
     side.setItems (std::move (items));
+    sideView.setViewPosition (pos);
+}
+
+void FM1Editor::stepFirmware (int dir)
+{
+    auto& inst = proc.library->getInstalled();
+    if (inst.isEmpty()) return;
+    const auto cur = pendingId.isNotEmpty() ? pendingId : proc.getFirmwareId();
+    int at = -1;
+    for (int i = 0; i < inst.size(); ++i) if (inst[i].id == cur) at = i;
+    const int next = juce::jlimit (0, inst.size() - 1, at < 0 ? 0 : at + dir);
+    pendingId = inst[next].id;
+    pendingTicks = 6;    // 300 ms after the last press
+    // show it picked, and in view, at once
+    if (! hubShown)
+    {
+        for (int i = 0; i < (int) side.items.size(); ++i) side.items[(size_t) i].on = (i == next + 1);
+        side.repaint();
+        const int y = (next + 1) * SideList::rowH, vh = sideView.getViewHeight();
+        auto p = sideView.getViewPosition();
+        if (y < p.y) sideView.setViewPosition (p.x, y);
+        else if (y + SideList::rowH > p.y + vh) sideView.setViewPosition (p.x, y + SideList::rowH - vh);
+    }
+    content.repaint (0, 0, contentW(), 56);
+}
+
+bool FM1Editor::keyPressed (const juce::KeyPress& k)
+{
+    if (hubShown) return false;
+    if (k == juce::KeyPress::upKey)   { stepFirmware (-1); return true; }
+    if (k == juce::KeyPress::downKey) { stepFirmware (1); return true; }
+    return false;
 }
 
 void FM1Editor::timerCallback()
 {
+    if (pendingTicks > 0 && --pendingTicks == 0 && pendingId.isNotEmpty())
+    {
+        const auto id = pendingId;
+        pendingId = {};
+        if (id != proc.getFirmwareId()) play (id);
+        panel.grabKeyboardFocus();
+    }
+    if (const bool f = hasKeyboardFocus (true); f != wasFocused) { wasFocused = f; content.repaint(); }
     auto pk = proc.getPeak();
     meter = juce::jmax (pk, meter * 0.85f);
     if (auto m = proc.getMidiActivity(); m != lastMidi) { lastMidi = m; midiFlash = 4; }
@@ -544,8 +586,8 @@ void FM1Editor::Content::paintCompact (juce::Graphics& g)
         const auto id = p.getFirmwareId();
         const bool stopped = p.getLoadError().isNotEmpty();
         juce::String name = "NO FIRMWARE";
-        if (auto* inst = p.library->findInstalled (id)) name = inst->name.toUpperCase();
-        if (stopped) name << " (STOPPED)";
+        if (auto* inst = p.library->findInstalled (ed.pendingId.isNotEmpty() ? ed.pendingId : id)) name = inst->name.toUpperCase();
+        if (stopped && ed.pendingId.isEmpty()) name << " (STOPPED)";
         box (fa, name, stopped, Theme::orange, juce::Justification::centredLeft);
         juce::Path tri;
         const float x = (float) fa.getRight() - 16, y = (float) fa.getCentreY();
@@ -579,7 +621,10 @@ void FM1Editor::Content::paintCompact (juce::Graphics& g)
     }
     g.setColour (Theme::ink);
     g.fillRect (0, 48, W, 2);
-    g.drawRect (getLocalBounds().toFloat(), 1.5f);
+    // the one the keyboard plays (and whose firmware up and down change): an orange frame
+    const bool focused = ed.hasKeyboardFocus (true);
+    g.setColour (focused ? Theme::orange : Theme::ink);
+    g.drawRect (getLocalBounds().toFloat(), focused ? 4.0f : 1.5f);
 }
 
 void FM1Editor::Content::mouseUp (const juce::MouseEvent& e)

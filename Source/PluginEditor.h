@@ -37,6 +37,7 @@ public:
     std::function<void()> onWantsRoom;    // compact, and the Firmware Hub was asked for: show this FM-1 on its own
     void paint (juce::Graphics&) override {}
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;    // up and down: the previous or next firmware in the library
 
 private:
     struct Content : public juce::Component
@@ -80,6 +81,10 @@ private:
     bool hubShown = false;
     bool fixedScale = false;
     bool compact = false;
+    juce::String pendingId;    // up/down held: loaded once the keys rest
+    int pendingTicks = 0;
+    bool wasFocused = false;
+    void stepFirmware (int dir);
     double displayScale = 1.0;
     float meter = 0;
     uint32_t lastMidi = 0;

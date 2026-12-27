@@ -115,7 +115,7 @@ void FxPanel::mouseUp (const juce::MouseEvent& e)
 void FxPanel::paint (juce::Graphics& g)
 {
     const juce::Colour faint = Theme::ink.withAlpha (0.78f);   // secondary text: still easy to read
-    const float big = narrow ? 1.15f : 1.0f;                    // the narrow strip is shown smaller: bigger type
+    const float big = narrow ? 1.3f : 1.0f;                     // the narrow strip is shown smaller: bigger type
     g.fillAll (Theme::paper);
     g.setColour (Theme::ink);
     g.drawRect (getLocalBounds().toFloat(), 1.5f);
