@@ -11,24 +11,32 @@
 class FourTrack
 {
 public:
-    static constexpr int numTracks = 4;
+    static constexpr int numTracks = 5;
+    static constexpr int inputTrack = 4;               // channel 5: the audio interface's inputs only
     static constexpr int chunkFrames = 1 << 16;        // ~1.4 s at 48 kHz
     static constexpr int maxChunks = 1024;             // ~23 minutes a track at 48 kHz
     static constexpr int overviewFrames = 2048;        // one peak per this many frames, for the panel
-    enum Source { fromA = 0, fromB = 1, fromBoth = 2, fromC = 3 };   // fromBoth: every FM-1 that runs, summed
+    enum Source { fromA = 0, fromB = 1, fromBoth = 2, fromC = 3, fromIn1 = 4, fromIn2 = 5 };   // fromBoth: every FM-1 that runs, summed
 
     FourTrack();
     ~FourTrack();
 
     // the audio thread: what the FM-1s play now (stereo each) in, the tape's playback added to out
     void prepare (double sampleRate);
-    void process (const float* const* a, const float* const* b, const float* const* c, float* const* out, int numOut, int n);
+    // ins: the interface's inputs (numIns of them), for channel 5
+    void process (const float* const* a, const float* const* b, const float* const* c, const float* const* ins, int numIns, float* const* out, int numOut, int n);
+    std::atomic<int> inputLatency { 0 };      // frames: channel 5's recordings are moved back by this, to line up with what you heard
+    std::atomic<bool> monitorInput { false }; // hear the interface's inputs through channel 5 (off: a mic can't feed back)
 
     // the transport (message thread)
     void play();
     void record();
     void stop();
     void rewind();
+    void locate (juce::int64 frame) { position.store (juce::jmax ((juce::int64) 0, frame)); }
+    // the master as the panel draws it: per column of [from, to), the loudest of the audible tracks
+    // summed at their levels (0..~1), from the overview peaks
+    void masterOverview (juce::int64 from, juce::int64 to, int cols, std::vector<float>& out) const;
     bool isPlaying() const   { return playing.load(); }
     bool isRecording() const { return recording.load(); }
     double getSeconds() const { return (double) position.load() / rate.load(); }
@@ -72,6 +80,11 @@ public:
     std::atomic<float> clickLevel { 0.5f };
     // the tape's own character on playback (and in the bounce): wow, flutter and hiss, 0..1
     std::atomic<float> wow { 0.2f }, flutter { 0.2f }, hiss { 0.1f }, pitch { 0.0f }, saturation { 0.0f };   // pitch in semitones -12..12, saturation 0..1
+    // SPEED (varispeed): the tape itself runs faster or slower, so pitch and tempo move together, in
+    // semitones -12..12 (x0.5 .. x2). It acts on recording too, as on a real deck: a part recorded slow
+    // plays back faster and higher at normal speed. The counter and the click follow the tape.
+    std::atomic<float> speed { 0.0f };
+    static double speedRatio (float semitones) { return std::pow (2.0, juce::jlimit (-12.0f, 12.0f, semitones) / 12.0); }
     // master limiter: a push button on the master section, on everything you hear and on the bounce
     std::atomic<bool> limiterOn { false };
     std::atomic<float> limiterReduction { 0.0f };   // dB of gain reduction, for the GR lamp
@@ -96,7 +109,13 @@ public:
 
     // ping-pong: the tracks in sourceMask (bit per track), through their strips as heard, mixed onto
     // the target track (replacing it, in its mode); only while stopped. eraseSources frees those lanes.
-    bool bounceDown (int target, int sourceMask, bool eraseSources, juce::String& error);    // recorded or erased since the last save / load
+    bool bounceDown (int target, int sourceMask, bool eraseSources, juce::String& error);
+    // PRINT: every audible track, through its strip and the tape (SPEED, PITCH, WOW, FLUTTER, SAT,
+    // HISS), mixed in stereo onto track 4; tracks 1 to 3 are freed. Only while stopped. The panel puts
+    // the printed controls back to neutral so they don't act twice. undoPrint puts all four back.
+    bool printDown (juce::String& error);
+    bool undoPrint();
+    bool canUndoPrint() const { return ! undoData[0].empty() || ! undoData[1].empty() || ! undoData[2].empty() || ! undoData[3].empty(); }    // recorded or erased since the last save / load
 
 private:
     struct Track
@@ -121,11 +140,23 @@ private:
         void set (const Track&, double rate);
     };
     bool audible (const Track&) const;
-    void renderTrack (const Track&, Strip&, juce::int64 from, int n, float* l, float* r) const;
+    void renderTrack (const Track&, Strip&, double from, double step, int n, float* l, float* r) const;   // step: tape frames per output frame
     std::array<Strip, numTracks> strips;
     std::vector<float> tmpL, tmpR;
     int16_t* takeChunk();
     float sample (const Track&, juce::int64 frame, int ch) const;
+    float sampleAt (const Track& t, double frame, int ch) const
+    {
+        const auto f0 = (juce::int64) std::floor (frame);
+        const float fr = (float) (frame - (double) f0);
+        const float a = sample (t, f0, ch);
+        return fr < 1.0e-6f ? a : a + (sample (t, f0 + 1, ch) - a) * fr;
+    }
+    double tapePos = 0.0;             // the audio thread's: where the tape is, between frames when SPEED isn't 1
+    juce::int64 publishedPos = 0;     // what it last told position (a different value there: someone moved the tape)
+    double speedNow = 1.0;
+    juce::int64 lastClickBeat = -1;
+    std::vector<float> recL, recR;
 
     std::array<Track, numTracks> tracks;
     juce::AbstractFifo poolFifo { 64 };
@@ -137,7 +168,7 @@ private:
     std::atomic<double> rate { 48000.0 };
 
     double framesPerBeat() const { return rate.load() * 60.0 / juce::jlimit (30.0, 300.0, clickBpm.load()); }
-    void clickAt (juce::int64 frame, double fpb, float* const* out, int numOut, int i);
+    void clickAt (double frame, double fpb, float* const* out, int numOut, int i);
     std::atomic<juce::int64> countInLeft { 0 };
     std::atomic<bool> dirty { false };
     std::atomic<double> deviceRate { 48000.0 };
@@ -166,4 +197,7 @@ private:
     Limiter masterLimiter;
     double sampleRateOrDefault() const { return rate.load() > 0 ? rate.load() : 48000.0; }
     std::vector<float> mixL, mixR;
+    std::array<std::vector<int16_t>, numTracks> undoData;
+    std::vector<int16_t> readTrack (int t) const;
+    void writeTrack (int t, const std::vector<int16_t>& frames);
 };

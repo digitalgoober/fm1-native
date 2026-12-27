@@ -11,7 +11,7 @@ class TapePanel : public juce::Component, private juce::Timer
 public:
     explicit TapePanel (FourTrack&);
     ~TapePanel() override;
-    static constexpr int baseW = 1240, baseH = 720;
+    static constexpr int baseW = 1470, baseH = 720;
 
     std::function<juce::File()> recordingsFolder;    // where bounces go (Settings)
     std::function<double()> externalBpm;              // the BeatStep Pro's tempo when its clock runs, else 0
@@ -24,10 +24,18 @@ public:
     std::function<void (const juce::File&)> onTapeChange;    // the tape now loaded (or none), for reopening at launch
     bool openTape (const juce::File& fm1tape);
     juce::File getTapeFile() const { return tapeFile; }
-    void saveIfDirty() { if (tape.isDirty() && tape.getLongest() > 0) saveTape (tapeFile); }   // on quit: nothing recorded is lost
+    // on quit without an answer (a system shutdown): nothing recorded is lost, unless "Don't Save" was chosen
+    void saveIfDirty() { if (! discarded && tape.isDirty() && tape.getLongest() > 0) saveTape (tapeFile); }
+    bool needsSaving() const { return tape.isDirty() && tape.getLongest() > 0; }
+    // asks Save / Don't Save / Cancel when the tape has recording that isn't saved (a name too, for a
+    // new tape), then does `then` unless cancelled
+    void whenSafe (std::function<void()> then);
+    bool discarded = false;
     juce::String getTitle() const { return title; }
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    bool keyPressed (const juce::KeyPress&) override;
     void resized() override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -44,32 +52,38 @@ private:
     void drawKey (juce::Graphics&, juce::Rectangle<int>, const juce::String&, bool down, juce::Colour led);
 
     // the deck
-    juce::Rectangle<int> deckArea() const      { return { 20, 16, 1200, 234 }; }
+    juce::Rectangle<int> deckArea() const      { return { 20, 16, 1430, 234 }; }
     juce::Rectangle<int> cassette() const       { return { 40, 28, 372, 214 }; }                // the well with its door
-    juce::Rectangle<int> counterArea() const    { return { 440, 36, 464, 90 }; }
+    juce::Rectangle<int> counterArea() const    { return { 440, 36, 694, 90 }; }
+    juce::Rectangle<int> waveArea() const       { return { 664, 44, 462, 56 }; }                // the master's waveform, right of the time
     juce::Rectangle<int> key (int i) const      { return { 440 + i * 118, 140, 110, 80 }; }     // return, stop, play, rec
-    juce::Rectangle<int> clickArea() const      { return { 936, 40, 116, 28 }; }
-    juce::Rectangle<int> bpmArea() const        { return { 1058, 40, 140, 28 }; }
-    juce::Rectangle<int> bounceArea() const     { return { 936, 74, 128, 28 }; }
-    juce::Rectangle<int> tapeMenuArea() const   { return { 1070, 74, 128, 28 }; }
-    juce::Rectangle<int> limiterArea() const    { return { 990, 680, 84, 22 }; }
+    juce::Rectangle<int> clickArea() const      { return { 1166, 40, 116, 28 }; }
+    juce::Rectangle<int> bpmArea() const        { return { 1288, 40, 140, 28 }; }
+    juce::Rectangle<int> bounceArea() const     { return { 1166, 74, 100, 28 }; }
+    juce::Rectangle<int> printArea() const      { return { 1270, 74, 88, 28 }; }
+    juce::Rectangle<int> tapeMenuArea() const   { return { 1362, 74, 66, 28 }; }
+    juce::Rectangle<int> limiterArea() const    { return { 1220, 680, 84, 22 }; }
     juce::Rectangle<int> fxArea (int i) const
     {
         const int n = inputs(), w = (262 - (n - 1) * 6) / n;
-        return { 936 + i * (w + 6), 108, w, 28 };
+        return { 1166 + i * (w + 6), 108, w, 28 };
     }
 
     // the strips, laid out like a portastudio's channel: TRIM, the INPUT and MODE switches, EQ, PAN,
     // REC / MUTE / SOLO and the fader in its well beside the meter
     juce::Rectangle<int> strip (int t) const    { return { 20 + t * 230, 262, 222, 446 }; }
-    juce::Rectangle<int> masterArea() const     { return { 950, 262, 270, 446 }; }
+    juce::Rectangle<int> masterArea() const     { return { 1180, 262, 270, 446 }; }
     juce::Rectangle<int> srcSlot (int t) const  { auto r = strip (t); return { r.getX() + 76, r.getY() + 100, 126, 18 }; }
     juce::Rectangle<int> modeSlot (int t) const { auto r = strip (t); return { r.getX() + 76, r.getY() + 146, 126, 18 }; }
     int inputs() const { return numInputs ? juce::jlimit (1, 3, numInputs()) : 2; }
     // the INPUT switch's positions: A B A+B, or A B C ALL with three FM-1s
     std::vector<int> srcPositions() const { return inputs() == 3 ? std::vector<int> { 0, 1, 3, 2 } : std::vector<int> { 0, 1, 2 }; }
-    juce::Rectangle<int> srcButton (int t, int s) const  { auto r = srcSlot (t); const int w = r.getWidth() / (int) srcPositions().size(); return { r.getX() + s * w, r.getY() - 18, w, 38 }; }
-    juce::Rectangle<int> modeButton (int t, int s) const { auto r = modeSlot (t); return { r.getX() + s * 42, r.getY() - 18, 42, 38 }; }
+    // channel 5 takes the interface: IN 1 / IN 2, and MONO / STEREO (1 left, 2 right)
+    std::vector<int> srcPositionsFor (int t) const { return t == FourTrack::inputTrack ? std::vector<int> { FourTrack::fromIn1, FourTrack::fromIn2 } : srcPositions(); }
+    int modeCount (int t) const { return t == FourTrack::inputTrack ? 2 : 3; }
+    juce::Rectangle<int> srcButton (int t, int s) const  { auto r = srcSlot (t); const int w = r.getWidth() / (int) srcPositionsFor (t).size(); return { r.getX() + s * w, r.getY() - 18, w, 38 }; }
+    juce::Rectangle<int> modeButton (int t, int s) const { auto r = modeSlot (t); const int w = r.getWidth() / modeCount (t); return { r.getX() + s * w, r.getY() - 18, w, 38 }; }
+    juce::Rectangle<int> monitorArea() const   { auto r = strip (FourTrack::inputTrack); return { r.getX() + 80, r.getY() + 46, 100, 22 }; }
     juce::Rectangle<int> armArea (int t) const  { auto r = strip (t); return { r.getX() + 112, r.getY() + 184, 98, 22 }; }
     juce::Rectangle<int> muteArea (int t) const { auto r = strip (t); return { r.getX() + 112, r.getY() + 210, 47, 22 }; }
     juce::Rectangle<int> soloArea (int t) const { auto r = strip (t); return { r.getX() + 163, r.getY() + 210, 47, 22 }; }
@@ -83,7 +97,7 @@ private:
     FourTrack& tape;
     struct Strip { juce::Slider trim, hi, mid, low, pan, vol; };
     std::array<Strip, FourTrack::numTracks> strips;
-    juce::Slider wowKnob, flutterKnob, hissKnob, pitchKnob, satKnob;      // the transport's character, in the master section
+    juce::Slider wowKnob, flutterKnob, hissKnob, pitchKnob, satKnob, speedKnob;      // the transport's character, in the master section
     std::unique_ptr<juce::LookAndFeel_V4> knobLook, faderLook;
     float meter[FourTrack::numTracks] {}, master[2] {};
     float reelAngle = 0;
@@ -100,7 +114,6 @@ private:
     void applyMeta (const juce::String&);
     void showTapeMenu();
     void saveTape (juce::File target);
-    void whenSafe (std::function<void()> then);    // asks first if the tape has unsaved recording
     juce::File tapeFile;
     // the takes library: every pass recorded, and whatever is erased or bounced over, as WAVs in the
     // tape folder's "Misc. Project Recordings"
@@ -114,4 +127,13 @@ private:
     double bpmAtDrag = 0;
     bool followBsp = true;
     int keyHeld = -1;
+    // the knob or fader that Up / Down turn: click one to pick it
+    juce::Slider* selected = nullptr;
+    std::vector<juce::Slider*> allSliders();
+    std::vector<float> wave;
+    bool scrubbing = false;
+    void scrubTo (int x);
+    void print();
+    void undoPrint();
+    juce::String metaBeforePrint;
 };

@@ -155,6 +155,27 @@ static int runTest (int argc, char** argv)
         bsp.feed (juce::MidiMessage::noteOff (1, 62));
         run();
         p->setSide (0);
+        pb->setSide (1);
+        {
+            // with an FM-1 C: drums, seq 1 and seq 2 all at once each reach only their own FM-1
+            std::unique_ptr<FM1Processor> pc;
+            onUi ([&] { pc.reset (dynamic_cast<FM1Processor*> (createPluginFilter())); });
+            pc->setSide (2);
+            pc->loadFirmware ("testfw");
+            pc->prepareToPlay (48000.0, 512);
+            auto run3 = [&] { juce::MidiBuffer m1, m2, m3; p->processBlock (buf, m1); pb->processBlock (buf, m2); pc->processBlock (buf, m3); };
+            bsp.feed (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 100));   // drums: pad 1, C's C4
+            bsp.feed (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100));    // seq 1: A's D4
+            bsp.feed (juce::MidiMessage::noteOn (2, 65, (juce::uint8) 100));    // seq 2: B's F4
+            run3();
+            check (pc->getKeysHeld() == (1u << 7) && p->getKeysHeld() == (1u << 9) && pb->getKeysHeld() == (1u << 12),
+                   "drums play only FM-1 C, seq 1 only A, seq 2 only B, all at once");
+            bsp.feed (juce::MidiMessage::noteOff (10, 36));
+            bsp.feed (juce::MidiMessage::noteOff (1, 62));
+            bsp.feed (juce::MidiMessage::noteOff (2, 65));
+            run3();
+            onUi ([&] { pc.reset(); });
+        }
         onUi ([&] { pb.reset(); });
     }
 
@@ -374,7 +395,7 @@ static int runTest (int argc, char** argv)
                     ol[(size_t) i] = orr[(size_t) i] = 0;
                 }
                 tape.maintain();
-                tape.process (a, b, silent, o, 2, blk);
+                tape.process (a, b, silent, nullptr, 0, o, 2, blk);
                 for (int i = 0; i < blk; ++i) outEnergy += (double) ol[(size_t) i] * ol[(size_t) i];
             }
         };
@@ -423,6 +444,60 @@ static int runTest (int argc, char** argv)
             const bool loaded = tape.loadTape (tf, meta, err);
             check (saved && stems && cleared && loaded && tape.getLength (0) == l0 && tape.getLength (1) == l1 && meta.contains ("My tape") && ! tape.isDirty(),
                    "a tape saves as a folder of track WAVs and opens again");
+        }
+        {
+            // SPEED (varispeed): the tape itself runs at x0.5 .. x2, recording too, like a real deck
+            tape.newTape();
+            std::vector<float> i1 (blk), i2 (blk);
+            const float* live[2] = { i1.data(), i2.data() };
+            auto roll = [&] (int blocks)
+            {
+                static double ph = 0;
+                for (int k = 0; k < blocks; ++k)
+                {
+                    for (int i = 0; i < blk; ++i, ph += 1.0)
+                    {
+                        al[(size_t) i] = ar[(size_t) i] = 0.4f * (float) std::sin (ph * 6.2831853 * 440.0 / sr);
+                        i1[(size_t) i] = 0.0f;
+                        i2[(size_t) i] = 0.5f * (float) std::sin (ph * 6.2831853 * 220.0 / sr);
+                        ol[(size_t) i] = orr[(size_t) i] = 0;
+                    }
+                    tape.maintain();
+                    tape.process (a, b, silent, live, 2, o, 2, blk);
+                }
+            };
+            tape.speed = -12.0f;
+            tape.setSource (0, FourTrack::fromA); tape.setArmed (0, true);
+            tape.record(); roll (100); tape.stop(); tape.setArmed (0, false);
+            const auto slow = tape.getLength (0);
+            check (std::abs ((double) slow - 50.0 * blk) <= 2 * blk, "at half speed the tape records half as much tape");
+            tape.speed = 0.0f; tape.rewind(); tape.play(); roll (30); tape.stop();
+            check (std::abs ((double) tape.getPosition() - 30.0 * blk) <= 2 * blk, "at normal speed it plays back twice as fast (the counter follows the tape)");
+            tape.speed = 12.0f; tape.rewind(); tape.play(); roll (40); tape.stop();
+            check (std::abs ((double) tape.getPosition() - 80.0 * blk) <= 5 * blk, "at double speed the tape runs twice as far");
+            tape.speed = 0.0f;
+            // channel 5: the interface, IN 2 in mono, lined up by the latency
+            tape.setSource (FourTrack::inputTrack, FourTrack::fromIn2); tape.setMode (FourTrack::inputTrack, FourTrack::mono);
+            tape.inputLatency = 64;
+            tape.play(); roll (20); tape.stop();     // the motor settles back to normal speed
+            tape.setArmed (FourTrack::inputTrack, true);
+            tape.rewind(); tape.record(); roll (40); tape.stop(); tape.setArmed (FourTrack::inputTrack, false);
+            const auto l5 = tape.getLength (FourTrack::inputTrack);
+            check (std::abs ((double) l5 - (40.0 * blk - 64)) <= 16, "channel 5 records the interface's input, moved back by the latency");
+            std::vector<float> ov;
+            tape.masterOverview (0, tape.getLongest() * 2, 100, ov);
+            check (ov[10] > 0.05f && ov[45] > 0.0f && ov[60] == 0.0f && ov[90] == 0.0f, "the master waveform shows what's on the tape");
+            // PRINT TO 4: everything onto track 4, the rest freed; undo puts it back
+            juce::String perr;
+            tape.speed = 12.0f;
+            const bool printed = tape.printDown (perr);
+            tape.speed = 0.0f;
+            const bool moved = tape.getLength (3) > 0 && tape.getLength (0) == 0 && tape.getLength (FourTrack::inputTrack) == 0
+                               && std::abs ((double) tape.getLength (3) - slow / 2.0) <= blk;
+            check (printed && moved, "PRINT mixes every track onto track 4 at the speed set and frees the others");
+            check (tape.undoPrint() && tape.getLength (0) == slow && tape.getLength (FourTrack::inputTrack) == l5 && tape.getLength (3) == 0, "undoing a print puts all the tracks back");
+            tape.inputLatency = 0;
+            tape.newTape();
         }
         dir.deleteRecursively();
 

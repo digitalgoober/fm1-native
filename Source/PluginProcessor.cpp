@@ -319,8 +319,10 @@ void FM1Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     }
     {
         uint8_t s, a, b;
+        // a controller's notes too keep to this instance's channel, when one is set
         while (controller->popMidi (s, a, b))
-            add (0, s, a, b);
+            if (channel == 0 || s >= 0xF0 || (s & 0x0F) + 1 == channel)
+                add (0, s, a, b);
     }
     const bool sync = syncParam->load() > 0.5f;
     const bool hostClock = sync && playing && bpm > 0.0;

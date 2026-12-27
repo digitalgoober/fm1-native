@@ -54,7 +54,7 @@
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_USE_ANDROID_OBOE="1"/>
   <EXPORTFORMATS>
     <ANDROIDSTUDIO targetFolder="Builds/Android" bigIcon="icnsqr" androidMinimumSDK="26" androidTargetSDK="35"
-                   androidInternetNeeded="1" androidScreenOrientation="landscape"
+                   androidInternetNeeded="1" microphonePermissionNeeded="1" androidScreenOrientation="landscape"
                    androidExtraAssetsFolder="" androidEnableVirtualMidi="0"
                    androidBluetoothScanNeeded="1" androidBluetoothConnectNeeded="1"
                    headerPath="../../porter-src"

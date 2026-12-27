@@ -328,12 +328,13 @@ void FM1Editor::showSideMenu()
     auto& bsp = *proc.beatstep;
     juce::PopupMenu m;
     m.addSectionHeader ("BeatStep Pro companion");
-    m.addItem (1, "This is FM-1 A (sequencer 1, top row of knobs)", true, proc.getSide() == 0);
-    m.addItem (2, "This is FM-1 B (sequencer 2, bottom row of knobs)", true, proc.getSide() == 1);
-    m.addItem (6, "This is FM-1 C (the drum sequencer and the pads)", true, proc.getSide() == 2);
-    m.addItem (5, proc.getSide() == 2 ? "Its pads and drum sequencer play this FM-1 as a drum machine (a key per pad, C4 to D#5)"
-                                       : "Its pads and drum sequencer play this FM-1 (bottom row C to C, top row the sharps)",
-               true, bsp.getPadSide() == proc.getSide());
+    // in the app each FM-1's side is fixed (A, B, C); in a host each instance picks one
+    const bool canSwap = ! fixedScale;
+    m.addItem (1, "This is FM-1 A (sequencer 1, top row of knobs)", canSwap, proc.getSide() == 0);
+    m.addItem (2, "This is FM-1 B (sequencer 2, bottom row of knobs)", canSwap, proc.getSide() == 1);
+    m.addItem (6, "This is FM-1 C (the drum sequencer and the pads)", canSwap, proc.getSide() == 2);
+    if (proc.getSide() == 2)
+        m.addItem (5, "The drum sequencer and pads play this FM-1, a key per pad (C4 to D#5)", false, true);
     m.addSeparator();
     m.addItem (3, bsp.getTeachStep() >= 0 ? "Stop teaching" : "Teach its knobs: turn knobs 1 to 16 in order (once)");
     m.addItem (4, "Its knobs: Arturia's factory CCs");
@@ -344,7 +345,6 @@ void FM1Editor::showSideMenu()
         else if (r == 6) proc.setSide (2);
         else if (r == 3) { if (b.getTeachStep() >= 0) b.cancelTeach(); else b.teach(); }
         else if (r == 4) b.resetKnobs();
-        else if (r == 5) b.setPadSide (proc.getSide());
         content.repaint();
     });
 }
@@ -492,7 +492,7 @@ void FM1Editor::Content::paint (juce::Graphics& g)
             g.fillEllipse (260.0f, y + 6.0f, 8, 8);
             g.setColour (Theme::ink);
             if (p.getSide() == 2)
-                g.drawText ("BEATSTEP PRO" + dot + "FM-1 C" + dot + (p.beatstep->getPadSide() == 2 ? "THE DRUM SEQUENCER AND PADS PLAY IT, A KEY PER PAD (C4 TO D#5)" : "PADS ARE ON ANOTHER FM-1 (SIDE MENU)"),
+                g.drawText ("BEATSTEP PRO" + dot + "FM-1 C" + dot + "DRUMS PLAY IT, A KEY PER PAD (C4 TO D#5)",
                             276, y, W - 300, 20, juce::Justification::centredLeft, true);
             else
                 g.drawText ("BEATSTEP PRO" + dot + "FM-1 " + (a ? "A" : "B") + dot + "SEQ " + (a ? "1" : "2") + " PLAYS IT" + dot

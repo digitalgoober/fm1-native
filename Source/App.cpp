@@ -100,7 +100,8 @@ class Mixer : public juce::AudioProcessor
 {
 public:
     Mixer (FM1Processor* const* f, FourTrack& t, FxChain* x, Transport& tr, Generative& g, MidiOutPort& mo)
-        : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)), tape (t), fx (x),
+        : juce::AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                                                 .withOutput ("Output", juce::AudioChannelSet::stereo(), true)), tape (t), fx (x),
           transport (tr), gen (g), midiOut (mo)
     {
         for (int i = 0; i < maxFm; ++i) { fm[i] = f[i]; fm[i]->setPlayHead (&transport.fm[i]); midi[i].ensureSize (4096); }
@@ -117,19 +118,25 @@ public:
             p->prepareToPlay (rate, block);
         }
         for (auto& b : bufs) b.setSize (2, juce::jmax (block, 4096));
+        inBuf.setSize (2, juce::jmax (block, 4096));
         tape.prepare (rate);
         for (int i = 0; i < maxFm; ++i) fx[i].prepare (rate, block);
     }
     void releaseResources() override { for (auto* p : fm) p->releaseResources(); }
     bool isBusesLayoutSupported (const BusesLayout& l) const override
     {
-        return l.getMainInputChannelSet().isDisabled() && ! l.getMainOutputChannelSet().isDisabled();
+        const auto in = l.getMainInputChannelSet();
+        return (in.isDisabled() || in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo()) && ! l.getMainOutputChannelSet().isDisabled();
     }
     // each FM-1 live, through its own effects, and each also to the 4-track (which records them and
     // adds its playback)
     void processBlock (juce::AudioBuffer<float>& out, juce::MidiBuffer&) override
     {
         const int n = out.getNumSamples();
+        // the interface's inputs (for the 4-track's channel 5) arrive in the buffer: keep them first
+        if (inBuf.getNumSamples() < n) inBuf.setSize (2, n, false, false, true);
+        const int numIns = juce::jmin (2, getTotalNumInputChannels(), out.getNumChannels());
+        for (int ch = 0; ch < numIns; ++ch) inBuf.copyFrom (ch, 0, out, ch, 0, n);
         out.clear();
         for (auto& b : bufs) if (b.getNumSamples() < n) b.setSize (2, n, false, false, true);
         const int running = juce::jlimit (1, maxFm, count.load());
@@ -153,7 +160,8 @@ public:
             ins[i][0] = bufs[i].getReadPointer (0);
             ins[i][1] = bufs[i].getReadPointer (1);
         }
-        tape.process (ins[0], ins[1], ins[2], out.getArrayOfWritePointers(), out.getNumChannels(), n);
+        const float* live[2] = { inBuf.getReadPointer (0), inBuf.getReadPointer (1) };
+        tape.process (ins[0], ins[1], ins[2], live, numIns, out.getArrayOfWritePointers(), out.getNumChannels(), n);
         tape.limitMaster (out.getArrayOfWritePointers(), out.getNumChannels(), n);
         for (int ch = 0; ch < juce::jmin (2, out.getNumChannels()); ++ch)
             tape.outPeak[ch].store (juce::jmax (tape.outPeak[ch].load(), out.getMagnitude (ch, 0, n)));
@@ -244,14 +252,14 @@ private:
     Transport& transport;
     Generative& gen;
     MidiOutPort& midiOut;
-    juce::AudioBuffer<float> bufs[maxFm];
+    juce::AudioBuffer<float> bufs[maxFm], inBuf;
     juce::MidiBuffer midi[maxFm], outMidi;
     Generative::Event events[Generative::maxEvents];
     double beat = 0.0, drift = 0.0;
     bool wasBsp = false, wasApp = false;
 };
 
-class Engine
+class Engine : private juce::ChangeListener
 {
 public:
     Engine()
@@ -268,6 +276,7 @@ public:
 
     ~Engine()
     {
+        devices.removeChangeListener (this);
         devices.removeAudioCallback (&player);
         player.setProcessor (nullptr);
         openMidiOut ({});
@@ -275,10 +284,34 @@ public:
 
     void start (const juce::XmlElement* saved)
     {
-        auto err = devices.initialise (0, 2, saved, true);
-        if (err.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr)
-            devices.initialiseWithDefaultDevices (0, 2);
+        // two inputs, for the 4-track's channel 5 (on Android the microphone permission comes first)
+        auto open = [this, saved]
+        {
+            auto err = devices.initialise (2, 2, saved, true);
+            if (err.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr)
+                devices.initialiseWithDefaultDevices (2, 2);
+        };
+        devices.addChangeListener (this);
+       #if JUCE_ANDROID
+        devices.initialise (0, 2, saved, true);
+        std::shared_ptr<juce::XmlElement> keep (saved != nullptr ? new juce::XmlElement (*saved) : nullptr);
+        juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [this, keep] (bool granted)
+        {
+            if (granted) devices.initialise (2, 2, keep.get(), true);
+        });
+        juce::ignoreUnused (open);
+       #else
+        open();
+       #endif
         devices.addAudioCallback (&player);
+        changeListenerCallback (nullptr);
+    }
+
+    // channel 5's recordings are lined up by what the interface delays: in, then out to your ears
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        if (auto* d = devices.getCurrentAudioDevice())
+            tape.inputLatency = d->getInputLatencyInSamples() + d->getOutputLatencyInSamples();
     }
 
     void setCount (int n) { mixer->count.store (n); }
@@ -384,6 +417,17 @@ public:
     }
 
     void saveAll() { tapePanel.saveIfDirty(); save(); settings->saveIfNeeded(); }
+    // quitting: asks first when the tape has recording that isn't saved
+    void requestQuit()
+    {
+        if (! tapePanel.needsSaving()) { juce::JUCEApplication::quit(); return; }
+        if (asking) return;
+        asking = true;
+        juce::Component::SafePointer<AppContent> self (this);
+        tapePanel.whenSafe ([self] { if (self != nullptr) self->tapePanel.discarded = self->tapePanel.needsSaving(); juce::JUCEApplication::quit(); });
+        juce::Timer::callAfterDelay (500, [self] { if (self != nullptr) self->asking = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0; });
+    }
+    bool asking = false;
 
     void save()
     {
@@ -727,7 +771,7 @@ private:
 
     void showAudioSettings()
     {
-        auto* sel = new juce::AudioDeviceSelectorComponent (engine.devices, 0, 0, 2, 2, false, false, true, false);
+        auto* sel = new juce::AudioDeviceSelectorComponent (engine.devices, 0, 2, 2, 2, false, false, true, false);
         sel->setSize (500, 360);
         juce::DialogWindow::LaunchOptions o;
         o.content.setOwned (sel);
@@ -786,8 +830,9 @@ public:
         setVisible (true);
     }
 
-    void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+    void closeButtonPressed() override { requestQuit(); }
     void saveAll() { if (auto* c = dynamic_cast<AppContent*> (getContentComponent())) c->saveAll(); }
+    void requestQuit() { if (auto* c = dynamic_cast<AppContent*> (getContentComponent())) c->requestQuit(); else juce::JUCEApplication::quit(); }
 };
 
 class FM1App : public juce::JUCEApplication
@@ -798,7 +843,7 @@ public:
     bool moreThanOneInstanceAllowed() override           { return false; }
     void initialise (const juce::String&) override       { window = std::make_unique<MainWindow>(); }
     void shutdown() override                             { window.reset(); }
-    void systemRequestedQuit() override                  { quit(); }
+    void systemRequestedQuit() override                  { if (window != nullptr) window->requestQuit(); else quit(); }
     // a phone can close the app from the background without asking: keep the tape and settings
     void suspended() override                            { if (window != nullptr) window->saveAll(); }
 

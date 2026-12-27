@@ -44,6 +44,9 @@ bool Controller::open (const juce::String& id, const juce::String& nm)
         for (auto& d : ins) if (displayName (d, ins) == nm) found = d;
     if (found.identifier.isEmpty()) { identifier = id; name = nm; return false; }
 
+    // the BeatStep Pro is the companion, already routed (seq 1 to A, seq 2 to B, drums to C): as a
+    // controller too it would play every FM-1 that picked it
+    if (BeatStepPro::isBeatStepPro (found.name)) { identifier = {}; name = {}; return false; }
     input = juce::MidiInput::openDevice (found.identifier, this);
     if (input == nullptr) return false;
     identifier = found.identifier;

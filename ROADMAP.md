@@ -48,6 +48,15 @@ Steps:
   recorded each track, and a program ignores settings it doesn't know (such as another program's FX).
 - All programs share one Tapes folder by default, so a tape shows up in every program's Open tape list.
 
+## The 4-track's guiding rule (em, 2026-12-27)
+
+"I just want it to be as accurate as possible to recording to tape." Where a choice is open, do what a
+real 4-track cassette recorder does: SPEED moves pitch and time together (recording too), wow and flutter
+move every track together, a hot input saturates, each bounce adds a generation of hiss and high-end
+loss, and side B is the same tape turned over (side A backwards, tracks in reverse order). Keep the
+conveniences em asked for: undo, the takes library, PRINT TO 4, and channel 5 for the interface.
+Next: side A / B, then a list for em of what the tape model still misses next to a real deck.
+
 ## Later
 - Done 2026-12-23: Windows and Linux (x64) apps and VST3s, and an Android (arm64) app, built in CI next
   to the Mac one (releases plugin-windows, plugin-linux, app-android). Every firmware runs on the emulator.

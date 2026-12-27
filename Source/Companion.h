@@ -49,7 +49,7 @@ public:
     // the pads' side can also be 2, FM-1 C, the drum machine: one key per pad in a row, C4 to D#5
     static constexpr int drumKeys[16] = { 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 };
     static constexpr int drumChannel = 10;
-    int getPadSide() const { return padSide.load(); }
+    int getPadSide() const { return padSide.load(); }   // kept for old saves: the drums now always go to C when there is one
     void setPadSide (int s) { padSide.store (s); }
     // what knob 1-8 of a row does (FwEncoder roles, 7 = MASTER)
     static constexpr int knobTargets[8] = { 3, 4, 5, 6, 0, 1, 2, 7 };

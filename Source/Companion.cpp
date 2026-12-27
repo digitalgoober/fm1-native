@@ -139,9 +139,11 @@ void BeatStepPro::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiM
     {
         const int pad = a < 36 ? (int) a % 16 : (a - 36) % 16;    // 0-7 bottom row, 8-15 top row
         const bool down = kind == 0x90 && b > 0;
+        // the drums are FM-1 C's, as sequencer 1 is A's and 2 is B's; with no C they're a little
+        // keyboard on A
         bool hasC = false;
         for (auto* p : procs) hasC = hasC || p->getSide() == 2;
-        const int target = padSide.load() == 2 && ! hasC ? 0 : padSide.load();
+        const int target = hasC ? 2 : 0;
         if (target == 2)
         {
             // FM-1 C as the drum machine: each of the 16 pads its own key, C4 up to D#5, so a drum
