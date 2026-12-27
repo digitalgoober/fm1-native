@@ -378,6 +378,16 @@ void TapePanel::drawDeck (juce::Graphics& g)
     {
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.drawImage (cassetteImage, cas);
+        if (tape.getSide() == 1)
+        {
+            // turned over: the label reads B
+            const juce::Rectangle<float> box (cas.getX() + 8.7f * mm, cas.getY() + 6.4f * mm, 4.9f * mm, 6.3f * mm);
+            g.setColour (juce::Colour (0xffc2c1b8));
+            g.fillRect (box);
+            g.setColour (juce::Colour (0xff444344));
+            g.setFont (juce::FontOptions (box.getHeight() * 1.05f, juce::Font::bold));
+            g.drawText ("B", box, juce::Justification::centred);
+        }
     }
     if (! titleEditor.isVisible() && marker != nullptr)
     {
@@ -472,6 +482,7 @@ void TapePanel::drawDeck (juce::Graphics& g)
         const bool down = keyHeld == i || (i == 2 && tape.isPlaying() && ! tape.isRecording()) || (i == 3 && tape.isRecording());
         drawKey (g, key (i), names[i], down, i == 3 ? recRed : i == 2 ? ledGreen : juce::Colours::transparentBlack);
     }
+    drawKey (g, flipArea(), tape.getSide() == 0 ? "FLIP TO B" : "FLIP TO A", keyHeld == 4, juce::Colours::transparentBlack);
 
     // click, tempo, bounce and the tape menu
     const bool bsp = followBsp && externalBpm && externalBpm() > 0.0;
@@ -785,6 +796,7 @@ void TapePanel::mouseDown (const juce::MouseEvent& e)
     keyHeld = -1;
     for (int i = 0; i < 4; ++i)
         if (key (i).contains (e.getPosition()) && ! e.mods.isPopupMenu()) keyHeld = i;
+    if (flipArea().contains (e.getPosition()) && ! e.mods.isPopupMenu()) keyHeld = 4;
     if (bpmArea().contains (e.getPosition())) setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     repaint();
 }
@@ -840,6 +852,21 @@ void TapePanel::mouseUp (const juce::MouseEvent& e)
     else if (held == 0 && key (0).contains (p)) tape.rewind();
     else if (held == 1 && key (1).contains (p)) { if (! tape.isPlaying()) tape.rewind(); tape.stop(); }
     else if (held == 2 && key (2).contains (p)) tape.play();
+    else if (held == 4 && flipArea().contains (p))
+    {
+        // a real deck stops to turn the cassette over (and the audio thread finishes its block first)
+        const bool was = tape.isPlaying();
+        tape.stop();
+        juce::Component::SafePointer<TapePanel> self (this);
+        juce::Timer::callAfterDelay (was ? 150 : 1, [self]
+        {
+            if (auto* q = self.getComponent(); q != nullptr && q->tape.flipSide())
+            {
+                q->status = q->tape.getSide() == 0 ? "SIDE A" : "SIDE B: SIDE A PLAYS BACKWARDS, TRACKS 4 3 2 1";
+                q->repaint();
+            }
+        });
+    }
     else if (held == 3 && key (3).contains (p))
     {
         bool any = false;
@@ -1039,6 +1066,7 @@ juce::String TapePanel::metaXml() const
     x.setAttribute ("speed", tape.speed.load());
     x.setAttribute ("saturation", tape.saturation.load());
     x.setAttribute ("limiter", tape.limiterOn.load());
+    x.setAttribute ("side", tape.getSide() == 0 ? "A" : "B");
     for (int t = 0; t < FourTrack::numTracks; ++t)
     {
         auto* e = x.createNewChildElement ("TRACK");
@@ -1071,6 +1099,7 @@ void TapePanel::applyMeta (const juce::String& text)
     speedKnob.setValue (x->getDoubleAttribute ("speed", 0.0), juce::sendNotificationSync);
     satKnob.setValue (x->getDoubleAttribute ("saturation", 0.0), juce::sendNotificationSync);
     tape.limiterOn = x->getBoolAttribute ("limiter", false);
+    tape.setSideMark (x->getStringAttribute ("side", "A") == "B" ? 1 : 0);
     for (auto* e : x->getChildWithTagNameIterator ("TRACK"))
     {
         const int t = e->getIntAttribute ("n") - 1;

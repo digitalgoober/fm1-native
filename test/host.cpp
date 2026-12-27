@@ -496,6 +496,17 @@ static int runTest (int argc, char** argv)
                                && std::abs ((double) tape.getLength (3) - slow / 2.0) <= blk;
             check (printed && moved, "PRINT mixes every track onto track 4 at the speed set and frees the others");
             check (tape.undoPrint() && tape.getLength (0) == slow && tape.getLength (FourTrack::inputTrack) == l5 && tape.getLength (3) == 0, "undoing a print puts all the tracks back");
+            // side B: the same tape turned over, tracks in reverse order and backwards
+            {
+                const auto len = tape.getLongest(), l1 = tape.getLength (0);
+                tape.locate (len / 4);
+                const bool flipped = tape.flipSide();
+                const bool ok = flipped && tape.getSide() == 1 && tape.getLength (3) == len && tape.getLength (0) == 0
+                                && tape.getLength (FourTrack::inputTrack) == len && tape.getPosition() == len - len / 4;
+                tape.flipSide();
+                check (ok && tape.getSide() == 0 && tape.getLength (0) == l1 && tape.getPosition() == len / 4,
+                       "flipping to side B turns the tape over (4 3 2 1, backwards) and back again");
+            }
             tape.inputLatency = 0;
             tape.newTape();
         }

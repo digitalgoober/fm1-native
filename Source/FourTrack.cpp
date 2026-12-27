@@ -398,6 +398,7 @@ void FourTrack::newTape()
     if (playing.load()) return;
     for (int t = 0; t < numTracks; ++t) clearTrack (t);
     for (auto& u : undoData) { u.clear(); u.shrink_to_fit(); }
+    side.store (0);
     position.store (0);
     rate.store (deviceRate.load());
     dirty.store (false);
@@ -623,6 +624,37 @@ bool FourTrack::undoPrint()
     for (int ti = 0; ti < numTracks; ++ti) writeTrack (ti, undoData[(size_t) ti]);
     for (auto& u : undoData) { u.clear(); u.shrink_to_fit(); }
     position.store (0);
+    dirty.store (true);
+    return true;
+}
+
+bool FourTrack::flipSide()
+{
+    if (playing.load()) return false;
+    // the tape's length is its longest track: every track turns over around it
+    const auto len = getLongest();
+    std::array<std::vector<int16_t>, numTracks> turned;
+    for (int ti = 0; ti < numTracks; ++ti)
+    {
+        const auto d = readTrack (ti);
+        if (d.empty()) continue;
+        auto& r = turned[(size_t) ti];
+        r.assign ((size_t) len * 2, 0);
+        const auto n = (juce::int64) d.size() / 2;
+        for (juce::int64 f = 0; f < n; ++f)
+        {
+            r[(size_t) (len - 1 - f) * 2] = d[(size_t) f * 2];
+            r[(size_t) (len - 1 - f) * 2 + 1] = d[(size_t) f * 2 + 1];
+        }
+    }
+    for (int ti = 0; ti < numTracks; ++ti)
+    {
+        const int from = ti == inputTrack ? ti : 3 - ti;
+        writeTrack (ti, turned[(size_t) from]);
+    }
+    for (auto& u : undoData) { u.clear(); u.shrink_to_fit(); }
+    position.store (juce::jmax ((juce::int64) 0, len - position.load()));
+    side.store (side.load() ^ 1);
     dirty.store (true);
     return true;
 }

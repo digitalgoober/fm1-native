@@ -115,6 +115,12 @@ public:
     // the printed controls back to neutral so they don't act twice. undoPrint puts all four back.
     bool printDown (juce::String& error);
     bool undoPrint();
+    // the cassette turned over, as on a real deck: what was recorded plays backwards, and the four
+    // tracks come back in reverse order (1 is 4, 2 is 3); channel 5 stays put, reversed too. The head
+    // lands where it was on the other side. Only while stopped. The faders stay with their channels.
+    bool flipSide();
+    int getSide() const { return side.load(); }   // 0 side A, 1 side B
+    void setSideMark (int s) { side.store (s & 1); }   // a loaded tape's side (its WAVs are saved as that side plays)
     bool canUndoPrint() const { return ! undoData[0].empty() || ! undoData[1].empty() || ! undoData[2].empty() || ! undoData[3].empty(); }    // recorded or erased since the last save / load
 
 private:
@@ -198,6 +204,7 @@ private:
     double sampleRateOrDefault() const { return rate.load() > 0 ? rate.load() : 48000.0; }
     std::vector<float> mixL, mixR;
     std::array<std::vector<int16_t>, numTracks> undoData;
+    std::atomic<int> side { 0 };
     std::vector<int16_t> readTrack (int t) const;
     void writeTrack (int t, const std::vector<int16_t>& frames);
 };

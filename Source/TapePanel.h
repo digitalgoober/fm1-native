@@ -55,6 +55,7 @@ private:
     juce::Rectangle<int> deckArea() const      { return { 20, 16, 1430, 234 }; }
     juce::Rectangle<int> cassette() const       { return { 40, 28, 372, 214 }; }                // the well with its door
     juce::Rectangle<int> counterArea() const    { return { 440, 36, 694, 90 }; }
+    juce::Rectangle<int> flipArea() const       { return { 912, 140, 110, 80 }; }               // turn the cassette over
     juce::Rectangle<int> waveArea() const       { return { 664, 44, 462, 56 }; }                // the master's waveform, right of the time
     juce::Rectangle<int> key (int i) const      { return { 440 + i * 118, 140, 110, 80 }; }     // return, stop, play, rec
     juce::Rectangle<int> clickArea() const      { return { 1166, 40, 116, 28 }; }
