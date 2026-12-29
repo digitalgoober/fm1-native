@@ -1,0 +1,8 @@
+#!/bin/sh
+# FEZ keeps patches and recordings in /roms/FEZ. The desktop version (editor, scope and controls) suits the
+# Pi 400's keyboard and mouse. Put the word brick in /roms/FEZ/mode.txt for the handheld screens instead.
+export HOME=/roms
+mode=desk; [ -f /roms/FEZ/mode.txt ] && grep -q brick /roms/FEZ/mode.txt && mode=brick
+if [ "$mode" = brick ]; then exec /usr/bin/fez --brick --fullscreen "$@"; fi
+ayvat-input desktop >/dev/null 2>&1   # the keyboard types and the mouse points, not the game pad
+exec /usr/bin/fez --fullscreen "$@"
