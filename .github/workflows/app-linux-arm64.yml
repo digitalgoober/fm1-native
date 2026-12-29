@@ -53,12 +53,13 @@ jobs:
           # the Pi 400 launcher app: a folder for ROMS/apps, with the libraries ayvatOS may not have
           P=dist/pi/fm1-native
           mkdir -p "$P/lib"
-          cp pi/fm1-native/* "$P/"
+          cp pi/fm1-native/*.sh pi/fm1-native/*.ini pi/fm1-native/*.conf "$P/"
           cp "$A/Standalone/FM-1 Native" emu/target/release/libfm1emu.so "$P/"
           strip "$P/FM-1 Native"
           cp Source/Resources/icon-square.png "$P/preview.png"
           ldd "$P/FM-1 Native" | awk '/=> \// { print $3 }' | while read -r l; do
-            case "$(basename "$l")" in libc.so*|libm.so*|ld-linux*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*) ;; *) cp -L "$l" "$P/lib/" ;; esac
+            # only what the ayvatOS image does not have already (pi/ayvatos-libs.txt lists its libraries)
+            grep -qxF "$(basename "$l")" pi/ayvatos-libs.txt || cp -L "$l" "$P/lib/"
           done
           ls "$P/lib"
           cp pi/README.md dist/pi/README.md
