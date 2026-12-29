@@ -10,6 +10,9 @@ on:
       geonkick:
         description: Geonkick tag
         default: v3.9.3
+      ports:
+        description: Only these port ids (space separated); empty for all in pi/v3-ports.txt
+        default: ''
 permissions:
   contents: write
 jobs:
@@ -23,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq build-essential cmake ninja-build pkg-config python3 git patchelf zip \
-            libsdl2-dev libasound2-dev libsndfile1-dev libcairo2-dev libx11-dev rapidjson-dev lv2-dev
+            libsdl2-dev libasound2-dev libsndfile1-dev libcairo2-dev libx11-dev rapidjson-dev lv2-dev python3-pil python3-numpy fonts-dejavu-core
       - name: FEZ
         run: |
           git clone -q --depth 1 -b "${{ inputs.fez }}" https://github.com/jonphilpott/fez.git /tmp/fez
@@ -46,6 +49,7 @@ jobs:
       - name: FM-1 ports
         run: |
           mkdir -p out/fm1 /tmp/src
+          if [ -n "${{ inputs.ports }}" ]; then for i in ${{ inputs.ports }}; do grep "^$i " pi/v3-ports.txt; done > /tmp/ports.txt; else cp pi/v3-ports.txt /tmp/ports.txt; fi
           ok=0; bad=0
           while read -r id repo; do
             d=/tmp/src/$(echo "$repo" | tr / _)
@@ -56,7 +60,7 @@ jobs:
                 echo "$id $repo $(git -C "$d" rev-parse --short HEAD) $(git -C "$d" log -1 --format=%cs)" >> out/fm1/built.txt; ok=$((ok+1))
               else echo "$id $repo FAILED" >> out/fm1/failed.txt; bad=$((bad+1)); rm -f "out/fm1/$id"; fi
             else echo "$id $repo CLONE-FAILED" >> out/fm1/failed.txt; bad=$((bad+1)); fi
-          done < pi/v3-ports.txt
+          done < /tmp/ports.txt
           echo "built $ok, failed $bad"; cat out/fm1/failed.txt 2>/dev/null || true
       - name: Publish
         env:
