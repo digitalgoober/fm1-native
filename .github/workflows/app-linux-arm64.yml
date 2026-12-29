@@ -50,13 +50,28 @@ jobs:
           chmod +x "$D/install-linux.sh" "$D/FM-1 Native App/FM-1 Native"
           file "$D/FM-1 Native App/FM-1 Native"
           (cd dist && tar czf FM-1-Native-Linux-arm64.tar.gz "FM-1 Native")
+          # the Pi 400 launcher app: a folder for ROMS/apps, with the libraries ayvatOS may not have
+          P=dist/pi/fm1-native
+          mkdir -p "$P/lib"
+          cp pi/fm1-native/* "$P/"
+          cp "$A/Standalone/FM-1 Native" emu/target/release/libfm1emu.so "$P/"
+          strip "$P/FM-1 Native"
+          cp Source/Resources/icon-square.png "$P/preview.png"
+          ldd "$P/FM-1 Native" | awk '/=> \// { print $3 }' | while read -r l; do
+            case "$(basename "$l")" in libc.so*|libm.so*|ld-linux*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*) ;; *) cp -L "$l" "$P/lib/" ;; esac
+          done
+          ls "$P/lib"
+          cp pi/README.md dist/pi/README.md
+          (cd dist/pi && zip -qr ../FM-1-Native-Pi400.zip fm1-native README.md)
       - uses: actions/upload-artifact@v4
         with:
           name: FM-1-Native-Linux-arm64
-          path: dist/FM-1-Native-Linux-arm64.tar.gz
+          path: |
+            dist/FM-1-Native-Linux-arm64.tar.gz
+            dist/FM-1-Native-Pi400.zip
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view app-linux-arm64 >/dev/null 2>&1 || gh release create app-linux-arm64 --title "FM-1 Native for Linux (arm64, Raspberry Pi)" --notes "Built from the latest commit on main, tuned for the Pi 400. See INSTALL.md inside the archive."
-          gh release upload app-linux-arm64 dist/FM-1-Native-Linux-arm64.tar.gz --clobber
+          gh release upload app-linux-arm64 dist/FM-1-Native-Linux-arm64.tar.gz dist/FM-1-Native-Pi400.zip --clobber

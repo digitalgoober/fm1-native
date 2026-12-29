@@ -398,7 +398,12 @@ public:
             strip[i]->onClock = [this, i] { showRatioMenu (i); };
             addChildComponent (*strip[i]);
         }
-        count = juce::jlimit (1, maxFm, settings->getIntValue ("count", settings->getBoolValue ("two", true) ? 2 : 1));
+       #if JUCE_LINUX && defined (__aarch64__)
+        const bool firstTwo = false;     // a Raspberry Pi: one FM-1 to start with, so the CPU keeps up
+       #else
+        const bool firstTwo = true;
+       #endif
+        count = juce::jlimit (1, maxFm, settings->getIntValue ("count", settings->getBoolValue ("two", firstTwo) ? 2 : 1));
         view = settings->getIntValue ("view", 2);
         tapePanel.recordingsFolder = [this] { return recordFolder(); };
         tapePanel.externalBpm = [this] { return engine.fm[0]->beatstep->getBpm(); };
@@ -861,6 +866,13 @@ public:
             setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 2560), juce::jmin (r.getHeight(), 860)));
         }
        #endif
+        // FM1_FULLSCREEN (the Pi 400 launcher sets it): the whole screen, no window frame
+        if (juce::SystemStats::getEnvironmentVariable ("FM1_FULLSCREEN", {}).isNotEmpty())
+        {
+            setUsingNativeTitleBar (false);
+            setTitleBarHeight (0);
+            setFullScreen (true);
+        }
         setVisible (true);
     }
 
